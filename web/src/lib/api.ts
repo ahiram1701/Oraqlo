@@ -16,7 +16,7 @@ export interface Forecast {
   numeric?: { unit: string; bins: Record<string, [number | null, number | null]> } | null;
   /** Vigilancia automática (solo en la versión vigente de cada previsión). */
   watch?: WatchView | null;
-  /** Práctica vencida: fase de la resolución en Polymarket (pendiente, proposed, disputed). */
+  /** Práctica vencida: fase de la resolución del mercado (pendiente, proposed, disputed). */
   market_status?: string | null;
   /** Lo que Oraqlo encontró en internet sobre cómo acabó: se confirma o se rechaza. */
   proposal?: ResultProposal | null;
@@ -193,6 +193,7 @@ export function modelLabel(model: string): string {
 
 export function sourceLabel(source: string): string {
   if (source === "polymarket:mercado") return "Mercado (Polymarket), para comparar";
+  if (source === "manifold:mercado") return "Mercado (Manifold), para comparar";
   if (!source.startsWith("llm:")) return source;
   const rest = source.slice(4);
   for (const [suffix, label] of [
@@ -252,6 +253,7 @@ export interface PracticeState {
 /** Oraqlo frente al mercado en una pregunta de Práctica. */
 export interface Duel {
   market_id: string;
+  platform?: string;
   question: string;
   /** El resultado que se compara: el que ganó o, si sigue abierto, el «sí». */
   label: string;
@@ -297,11 +299,13 @@ export interface DuelSummary extends DuelScore {
   contaminated?: number;
   /** El marcador sin las que citan un mercado de predicción. */
   clean?: DuelScore;
+  /** El marcador con otras plataformas (dinero de mentira): va aparte. */
+  platforms?: Record<string, DuelScore>;
 }
 
 /** La pregunta sin la etiqueta interna del mercado («[polymarket:123] …»). */
 export function displayQuestion(question: string): string {
-  return question.replace(/^\[polymarket:[^\]]*\]\s*/, "");
+  return question.replace(/^\[(?:polymarket|manifold):[^\]]*\]\s*/, "");
 }
 
 export interface RunSummary {
@@ -603,7 +607,7 @@ export type ForecastKind = "prevision" | "objetivo" | "panel" | "practica";
 export function forecastKind(source: string, question = ""): ForecastKind {
   // La Práctica se reconoce por la etiqueta del mercado: antes de la 0.7 todas las
   // previsiones eran `llm:<modelo>`, sin tipo, y no son de Práctica.
-  if (source.startsWith("polymarket:") || question.startsWith("[polymarket:")) return "practica";
+  if (/^(polymarket|manifold):/.test(source) || /^\[(polymarket|manifold):/.test(question)) return "practica";
   for (const kind of ["prevision", "objetivo", "panel"] as const) if (source.endsWith(`:${kind}`)) return kind;
   return "prevision";
 }

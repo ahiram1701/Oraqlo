@@ -59,23 +59,37 @@ def model_of(source: str) -> str | None:
     return rest
 
 
-MARKET_TAG_PREFIX = "[polymarket:"  # ver autopractice.market_tag
+# Bancos de preguntas de la Práctica (ver autopractice.market_tag). El principal es
+# Polymarket: sus ids van sin prefijo; los de los demás, «plataforma:id».
+PLATFORMS = ("polymarket", "manifold")
 MARKET_SOURCE = "polymarket:mercado"  # la previsión del mercado, el rival de la Práctica
 # Si el mercado ya daba ≥98,5% al predecir, el resultado ya se sabía (p. ej. un
 # partido ya jugado y aún abierto en Polymarket): esa pregunta no mide nada.
 DECIDED = 0.985
-_MARKET_ID_RE = re.compile(r"^\[polymarket:(\d+)\]")
+_MARKET_ID_RE = re.compile(r"^\[(polymarket|manifold):([A-Za-z0-9_-]+)\]")
 
 
 def market_id_of(question: str) -> str | None:
-    """Id del mercado de Polymarket de una pregunta de la Práctica."""
+    """Id del mercado de una pregunta de la Práctica («123», «manifold:abc»)."""
     match = _MARKET_ID_RE.match(question)
-    return match.group(1) if match else None
+    if match is None:
+        return None
+    platform, raw = match.groups()
+    return raw if platform == "polymarket" else f"{platform}:{raw}"
+
+
+def platform_of(market_id: str) -> str:
+    return market_id.split(":", 1)[0] if ":" in market_id else "polymarket"
+
+
+def market_source(platform: str) -> str:
+    """Fuente con que se registra lo que decía el mercado (el rival)."""
+    return f"{platform}:mercado"
 
 
 def is_market(source: str) -> bool:
     """La previsión es del mercado (el rival), no de Oraqlo."""
-    return source.startswith("polymarket:")
+    return source.split(":", 1)[0] in PLATFORMS and ":" in source
 
 
 def is_member(source: str) -> bool:
@@ -110,7 +124,7 @@ def is_practice(source: str, question: str = "") -> bool:
 
     Se reconoce por la etiqueta del mercado en la pregunta: la fuente sola no
     basta, porque las previsiones de antes de la 0.7 eran todas `llm:<modelo>`."""
-    return is_market(source) or question.startswith(MARKET_TAG_PREFIX)
+    return is_market(source) or _MARKET_ID_RE.match(question) is not None
 
 
 MARKET_NOTE = "Mercado de predicción "  # supuesto de las previsiones con mercado

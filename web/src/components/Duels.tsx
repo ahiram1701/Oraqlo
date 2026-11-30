@@ -103,6 +103,7 @@ function DuelRow({ d }: { d: Duel }) {
         <p className="min-w-0 text-sm">{d.question}</p>
         <span className="flex shrink-0 flex-col items-end gap-1">
           {badge}
+          {d.platform === "manifold" && <Badge>Manifold</Badge>}
           {d.contaminated && <Badge tone="warn">Quizá no a ciegas</Badge>}
         </span>
       </div>

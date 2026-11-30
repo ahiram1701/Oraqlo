@@ -23,8 +23,8 @@ from oraqlo.memory.clusters import template_key
 from oraqlo.memory.recalibration import (
     counts_for_score,
     decided_markets,
-    is_market,
     market_id_of,
+    market_source,
     raw_of,
 )
 
@@ -56,12 +56,13 @@ class Duel:
         return [multiclass_brier(mix(self.oraqlo, self.market, s), self.actual) for s in SHARES]
 
 
-def practice_duels(ledger: CalibrationLedger) -> list[Duel]:
-    """Los duelos resueltos que cuentan, del más antiguo al más reciente."""
+def practice_duels(ledger: CalibrationLedger, platform: str = "polymarket") -> list[Duel]:
+    """Los duelos resueltos que cuentan con una plataforma, del más antiguo al más reciente."""
+    source = market_source(platform)
     resolved = ledger.resolved_forecasts
     decided = decided_markets([*ledger.open_forecasts, *(r.forecast for r in resolved)])
     markets = {
-        market_id_of(r.forecast.question): r for r in resolved if is_market(r.forecast.source)
+        market_id_of(r.forecast.question): r for r in resolved if r.forecast.source == source
     }
     out = []
     for r in resolved:
@@ -85,21 +86,22 @@ def practice_duels(ledger: CalibrationLedger) -> list[Duel]:
     return out
 
 
-def learn_share(duels: list[Duel]) -> float:
+def learn_share(duels: list[Duel], prior: float = PRIOR_SHARE) -> float:
     """La cuota del mercado que enseñan estos duelos (los limpios)."""
     clean = [d for d in duels if d.clean]
     if not clean:
-        return PRIOR_SHARE
+        return prior
     losses = [d.losses for d in clean]
     totals = {s: sum(row[i] for row in losses) for i, s in enumerate(SHARES)}
-    best = min(SHARES, key=lambda s: (totals[s], abs(s - PRIOR_SHARE)))
+    best = min(SHARES, key=lambda s: (totals[s], abs(s - prior)))
     n = len({d.template for d in clean})
-    return (best * n + PRIOR_SHARE * PRIOR_N) / (n + PRIOR_N)
+    return (best * n + prior * PRIOR_N) / (n + PRIOR_N)
 
 
 def market_share(ledger: CalibrationLedger, platform: str) -> float:
     """La cuota de un mercado al predecir de verdad."""
-    return learn_share(practice_duels(ledger)) if platform == "polymarket" else NEW_SHARE
+    prior = PRIOR_SHARE if platform == "polymarket" else NEW_SHARE
+    return learn_share(practice_duels(ledger, platform), prior)
 
 
 def temporal(duels: list[Duel]) -> list[tuple[Duel, dict[str, float]]]:

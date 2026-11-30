@@ -159,13 +159,13 @@ Answers = dict[str, dict[str, tuple[float, float]]]
 def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
     """Lo que sacó cada voz en cada pregunta resuelta (sin las que ya se sabían)."""
     from oraqlo.forecaster.ensemble import MEMBER_SEP
-    from oraqlo.memory.recalibration import MARKET_SOURCE, is_member, market_id_of, model_of
+    from oraqlo.memory.recalibration import is_market, is_member, market_id_of, model_of
 
     out: Answers = {}
     for r in ledger.resolved_forecasts:
         source = r.forecast.source
-        if source == MARKET_SOURCE:
-            voice = "mercado:polymarket"
+        if is_market(source):
+            voice = "mercado:" + source.split(":", 1)[0]
         elif is_member(source):
             voice = canonical_model(model_of(source) or source)
         else:

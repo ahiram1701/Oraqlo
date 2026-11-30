@@ -36,6 +36,7 @@ from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast, multi
 from oraqlo.memory.clusters import mean_interval
 from oraqlo.memory.recalibration import (
     GRID,
+    MARKET_SOURCE,
     MIN_GROUP,
     MIN_RESOLVED,
     ONE,
@@ -43,7 +44,6 @@ from oraqlo.memory.recalibration import (
     counts_for_score,
     decided_markets,
     group_of,
-    is_market,
     is_member,
     market_id_of,
     model_of,
@@ -254,7 +254,7 @@ def evaluate(ledger: CalibrationLedger) -> dict:
     pairs_market = [
         (mine[mid], r)
         for r in resolved
-        if is_market(r.forecast.source) and (mid := market_id_of(r.forecast.question)) in mine
+        if r.forecast.source == MARKET_SOURCE and (mid := market_id_of(r.forecast.question)) in mine
     ]
     market = None
     if pairs_market:

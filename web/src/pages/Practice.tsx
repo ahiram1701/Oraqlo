@@ -63,13 +63,19 @@ export default function Practice() {
               <Stat label="Oraqlo" skill={o} brier={summary?.oraqlo_brier} better={!tie && o != null && m != null && o > m + 0.005} />
               <Stat label="Mercado (Polymarket)" skill={m} brier={summary?.market_brier} better={!tie && o != null && m != null && m > o + 0.005} />
             </div>
+            {summary?.platforms?.manifold && (
+              <p className="mt-3 text-xs text-muted">
+                Aparte, con Manifold (dinero de mentira): {duelHeadline({ ...summary.platforms.manifold, open: 0 })} Oraqlo{" "}
+                {skillWords(summary.platforms.manifold.oraqlo_skill)}; el mercado, {skillWords(summary.platforms.manifold.market_skill)}.
+              </p>
+            )}
             {o != null && o < 0.05 && <p className="mt-3 text-xs text-muted">Oraqlo aún no supera al azar en estas preguntas.</p>}
             <p className="mt-3 text-xs text-muted">
               Es lo mismo que verás en{" "}
               <Link to="/calibracion" className="text-accent underline">
                 Calibración
               </Link>{" "}
-              con el tipo «Práctica».
+              con el tipo «Práctica»{summary?.platforms?.manifold ? ", que cuenta también las de Manifold" : ""}.
             </p>
             <HowToRead />
           </>
@@ -93,7 +99,7 @@ export default function Practice() {
       <Card>
         <SectionTitle>Práctica autónoma</SectionTitle>
         <p className="mb-3 text-sm text-muted">
-          Solo lectura: cero cuentas, cero apuestas. Oraqlo predice mercados que cierran pronto sin ver el precio y
+          Solo lectura: cero cuentas, cero apuestas. Oraqlo predice mercados de Polymarket y Manifold, a corto y medio plazo, sin ver el precio y
           compara su acierto con el del mercado. Corre en el servidor aunque cierres la app.
         </p>
         {s && (

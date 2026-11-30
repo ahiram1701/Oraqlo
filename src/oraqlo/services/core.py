@@ -1023,6 +1023,7 @@ class OraqloService:
     def practice(self, research: bool = True, emit: Emit = _noop) -> dict:
         from oraqlo.autopractice import PracticeEngine
         from oraqlo.blind import BLIND_DOMAINS, redact
+        from oraqlo.manifold import ManifoldPractice
         from oraqlo.polymarket import PolymarketClient
 
         provider, r, members, weights, _source = self._team(
@@ -1043,6 +1044,7 @@ class OraqloService:
             markets_per_run=self.config.practice.markets,
             members=members,
             weights=weights,
+            manifold=ManifoldPractice() if self.config.practice.diverse else None,
         )
         report = engine.run_once(
             research=researcher is not None, on_progress=lambda msg: emit("log", {"msg": msg})
