@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.20.0](https://github.com/ahiram1701/Oraqlo/compare/v0.19.2...v0.20.0) (2026-11-30)
+
+
+### Novedades
+
+* el duelo con el mercado va a ciegas y dice su margen ([#108](https://github.com/ahiram1701/Oraqlo/issues/108)) ([d405a3f](https://github.com/ahiram1701/Oraqlo/commit/d405a3f9b1a932161e006710d82af004d62bf131))
+
+
+### Correcciones
+
+* la vigilancia avisa cuando debe y Oraqlo deja de preguntar sin fin ([#106](https://github.com/ahiram1701/Oraqlo/issues/106)) ([c29e87f](https://github.com/ahiram1701/Oraqlo/commit/c29e87f2d967f6e2b760c3568305715c9850ea00))
+
 ## [0.19.2](https://github.com/ahiram1701/Oraqlo/compare/v0.19.1...v0.19.2) (2026-11-27)
 
 
