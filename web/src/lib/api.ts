@@ -230,6 +230,8 @@ export interface Evaluation {
   models: { model: string; rows: EvaluationRow[] }[];
   committee: { questions: number; rows: EvaluationRow[] } | null;
   market: EvaluationRow[] | null;
+  /** Oraqlo + mercado en validación temporal, y la cuota que pesa hoy el mercado. */
+  blend?: { share: number; rows: EvaluationRow[]; clean: EvaluationRow[] | null } | null;
 }
 
 export interface PracticeState {

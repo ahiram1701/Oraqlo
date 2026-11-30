@@ -39,8 +39,8 @@ Celular / PC (PWA React)                           este PC Windows
 - **`connectors/`**: `StaticConnector` y `FileConnector` (CSV/JSON/JSONL incremental), que alimentan el world model.
 - **`forecaster/`**:
   - `LLMForecaster`: escenarios con probabilidad, con una tasa base en cifras.
-  - `committee.py`: el comité de modelos. Varias IA de familias distintas, cada una con un enfoque (visión externa, interna, abogado del diablo, ritmo en el tiempo), combinadas en log-odds con un peso por modelo según su habilidad en la Práctica (encogida hacia «todos iguales» con pocos casos). Lo que dice cada una se registra aparte (`llm:<modelo>:miembro`), fuera del boletín.
-  - `markets.py`: busca en Polymarket, Manifold y Metaculus (con token) un mercado que pregunte exactamente lo mismo (lo confirma un modelo) y lo suma al comité como la voz `mercado:<plataforma>`. El peso del de Polymarket sale también de su historial en la Práctica.
+  - `committee.py`: el comité de modelos. Varias IA de familias distintas, cada una con un enfoque (visión externa, interna, abogado del diablo, ritmo en el tiempo), combinadas en log-odds con un peso por modelo según su habilidad en la Práctica comparada en las mismas preguntas (encogida hacia «todos iguales» con pocos casos). Lo que dice cada una se registra aparte (`llm:<modelo>:miembro`), fuera del boletín.
+  - `markets.py`: busca en Polymarket, Manifold y Metaculus (con token) un mercado que pregunte exactamente lo mismo (lo confirma un modelo) y lo mezcla con los modelos como la voz `mercado:<plataforma>`, con una cuota aprendida de los duelos limpios de la Práctica (`memory/blend.py`, [ADR 0006](decisions/0006-mezcla-con-el-mercado.md)).
   - `decompose.py`: estimación por partes (Fermi) de preguntas compuestas, «y» (cadena condicional) u «o». Entra como la voz `estructura`.
   - `numeric.py`: preguntas de cantidad como intervalos contiguos. Los límites viajan en un supuesto y se resuelve escribiendo el número.
   - `QuantForecaster`: Holt con intervalo que crece con √h; con umbral produce una binaria resoluble.

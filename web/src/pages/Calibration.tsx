@@ -134,6 +134,16 @@ function WhatWorks() {
             <EvalRows rows={data.market} />
           </div>
         )}
+        {data.blend && (
+          <div>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Mezcla con el mercado</h3>
+            <p className="mb-1 text-xs text-muted">
+              Cuando hay un mercado sobre lo mismo, pesa un {pct(data.blend.share)}. Aquí, lo que habría acertado sabiendo solo lo
+              resuelto hasta entonces{data.blend.clean ? ", sin los duelos que quizá no fueron a ciegas" : ""}.
+            </p>
+            <EvalRows rows={data.blend.clean ?? data.blend.rows} />
+          </div>
+        )}
       </div>
     </Card>
   );

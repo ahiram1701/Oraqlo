@@ -56,6 +56,7 @@ from oraqlo.llm.ollama import (
 from oraqlo.llm.registry import ProviderRegistry, provider_info
 from oraqlo.llm.websearch import WEB_SEARCH_KEY_ENV, OllamaWebClient
 from oraqlo.memory import recalibration, scorecard
+from oraqlo.memory.blend import market_share
 from oraqlo.memory.recalibration import Recalibration, llm_source, user_resolvable
 from oraqlo.panel import ROLE_PROMPTS, RoleConfig, SequentialPanel
 from oraqlo.report import render_goal_report_markdown, render_report_markdown, slugify
@@ -299,6 +300,7 @@ class OraqloService:
             decompose=bool(options.get("decompose")),
             reference=reference,
             weigh=lambda names: model_weights(ledger, names),
+            market_share=lambda platform: market_share(ledger, platform),
         )
 
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:

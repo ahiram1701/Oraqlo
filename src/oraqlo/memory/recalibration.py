@@ -113,6 +113,14 @@ def is_practice(source: str, question: str = "") -> bool:
     return is_market(source) or question.startswith(MARKET_TAG_PREFIX)
 
 
+MARKET_NOTE = "Mercado de predicción "  # supuesto de las previsiones con mercado
+
+
+def uses_market(forecast: Forecast) -> bool:
+    """El precio de un mercado entró en la cifra (no se recalibra ni enseña a recalibrar)."""
+    return any(a.startswith(MARKET_NOTE) for a in forecast.assumptions)
+
+
 def user_resolvable(source: str, question: str = "") -> bool:
     """La resuelve el usuario (no la Práctica, que se resuelve sola con el mercado)."""
     return not is_practice(source, question)
@@ -295,7 +303,11 @@ def valid_resolved(ledger: CalibrationLedger) -> list:
 def for_model(ledger: CalibrationLedger, model: str) -> Recalibration:
     """Recalibración de un modelo (o del comité) con sus previsiones válidas resueltas,
     con factor propio en los tipos de pregunta donde se comporta distinto."""
-    rows = [r for r in valid_resolved(ledger) if model_of(r.forecast.source) == model]
+    rows = [
+        r
+        for r in valid_resolved(ledger)
+        if model_of(r.forecast.source) == model and not uses_market(r.forecast)
+    ]
     pairs = [(raw_of(r.forecast), r.actual_outcome) for r in rows]
     return fit(pairs, [group_of(r.forecast) for r in rows])
 

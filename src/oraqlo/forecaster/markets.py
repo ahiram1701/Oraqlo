@@ -10,8 +10,8 @@ suele ser la mejor estimación disponible. Oraqlo lo usa así:
    límite, mismas reglas) y empareja sus resultados con los escenarios de Oraqlo.
    Ante la duda, no hay coincidencia: un mercado parecido pero distinto engaña más
    de lo que ayuda.
-4. Su probabilidad entra en `committee.combine` como el «modelo» `mercado:<plataforma>`,
-   con un peso aprendido de cuánto acierta (ver `voice_weight`).
+4. Primero se combinan los modelos y después se mezclan con el mercado (la voz
+   `mercado:<plataforma>`) según una cuota aprendida en la Práctica (ver memory.blend).
 
 La Práctica NO usa esto: allí el mercado es el rival y el duelo es a ciegas.
 Todo es solo lectura: ni cuentas, ni apuestas, ni datos del usuario.
@@ -33,6 +33,7 @@ from typing import Protocol
 
 from oraqlo.llm.base import LLMProvider
 from oraqlo.llm.structured import JsonChatError, chat_json
+from oraqlo.memory.recalibration import MARKET_NOTE
 from oraqlo.net import get_json
 
 VOICE_PREFIX = "mercado:"
@@ -89,7 +90,7 @@ class MarketVoice:
 
     def note(self) -> str:
         where = f" ({self.quote.url})" if self.quote.url else ""
-        return f"Mercado de predicción {self.quote.platform}: «{self.quote.question}»{where}" + (
+        return f"{MARKET_NOTE}{self.quote.platform}: «{self.quote.question}»{where}" + (
             f" — {self.why}" if self.why else ""
         )
 
