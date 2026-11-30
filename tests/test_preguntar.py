@@ -205,3 +205,26 @@ def test_brief_checkpoint_y_reanudacion():
     assert resumed.queries == ["mercado 2026", "coste local 5000 euros"]
     assert resumed.clarifications == restored.clarifications
     assert resumed.fetched == {"https://x.example": "texto completo"}
+
+
+def test_no_pregunta_sin_fin(env, monkeypatch):  # noqa: F811
+    """Dos rondas como mucho: un análisis llegó a hacer 27 preguntas."""
+    client, service, _app, _ = env
+    fake = AskingFake([[{"text": f"¿Pregunta {i}-{j}?"} for j in range(3)] for i in range(9)])
+    _use(monkeypatch, service, fake)
+    job = _ask(client)
+    asked = 0
+    while job["result"]["kind"] == "questions":
+        asked += len(job["result"]["questions"])
+        answers = {q["id"]: "Sí" for q in job["result"]["questions"]}
+        url = f"/api/jobs/{job['id']}/answer"
+        job = wait_job(client, client.post(url, json={"answers": answers}).json()["job_id"])
+    assert asked == 6 and len(fake.clarify_inputs) == 2
+    assert job["result"]["kind"] == "forecast"
+
+
+def test_tope_de_preguntas_en_analisis_pausados_antes():
+    old = [{"id": f"p{i}", "text": f"¿{i}?"} for i in range(4)]
+    assert ResearchBrief.from_dict({"clarifications": old}).can_ask is False
+    assert ResearchBrief.from_dict({"clarifications": old[:2]}).can_ask is True
+    assert ResearchBrief.from_dict({"ask_rounds": 2}).can_ask is False

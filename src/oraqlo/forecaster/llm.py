@@ -306,7 +306,16 @@ class LLMForecaster(Forecaster):
                 self.last_extras["structure"] = {**parts.to_dict(), "note": parts.note()}
         return draws
 
-    def forecast(self, state: WorldState, question: str, horizon: timedelta) -> Forecast:
+    def forecast(
+        self,
+        state: WorldState,
+        question: str,
+        horizon: timedelta,
+        labels: list[str] | None = None,
+        bins: tuple[str, numeric.Bins] | None = None,
+    ) -> Forecast:
+        """`labels`: escenarios ya fijados (al actualizar una previsión), para que las dos
+        versiones se puedan comparar; `bins`: sus (unidad, intervalos) si es de cantidad."""
         user_prompt = (
             f"Fecha de hoy: {date.today().isoformat()}\n"
             f"Pregunta: {question}\n"
@@ -328,15 +337,17 @@ class LLMForecaster(Forecaster):
         lead, rest = self.members[0], self.members[1:]
         if total > 1:
             self.on_progress(f"Estimación 1 de {total}")
-        # El primero elige los escenarios; los demás estiman sobre esos mismos.
+        # El primero elige los escenarios (si no vienen fijados); los demás, sobre ellos.
         first = self._ask(
-            self._messages(system_prompt, user_prompt, lead, None, reference),
+            self._messages(system_prompt, user_prompt, lead, labels, reference),
             self.temperature,
             lead,
         )
-        labels = list(first.outcomes)
-        numeric_spec = first.numeric if isinstance(first.numeric, dict) else {}
-        bins = numeric.parse_bins(numeric_spec.get("bins"), labels) if numeric_spec else None
+        if labels is None:
+            labels = list(first.outcomes)
+            numeric_spec = first.numeric if isinstance(first.numeric, dict) else {}
+            own = numeric.parse_bins(numeric_spec.get("bins"), labels) if numeric_spec else None
+            bins = (str(numeric_spec.get("unit") or ""), own) if own is not None else None
         answers: list[tuple[Member, Parsed]] = [(lead, first)]
         done = [1]
 
@@ -365,7 +376,9 @@ class LLMForecaster(Forecaster):
             if (base := parse_base_rate(parsed.base_rate_outcomes, labels)) is not None:
                 bases.append(base)
 
-        within = pool_log_odds([d for _m, d in draws]) if draws else None
+        if not draws:
+            raise ForecastParseError(f"Ningún modelo estimó sobre los escenarios {labels}.")
+        within = pool_log_odds([d for _m, d in draws])
         extra = self._extra_voices(question, horizon, labels, _summarize_state(state), within)
         weights = dict(self.weights or {})
         if extra and self.weigh is not None:
@@ -403,7 +416,7 @@ class LLMForecaster(Forecaster):
                 outcomes = clamp(self.recalibration.apply(outcomes, group))
                 notes.append(self.recalibration.note(group))
         if bins is not None:
-            notes.append(numeric.note(str(numeric_spec.get("unit") or ""), bins))
+            notes.append(numeric.note(*bins))
 
         distribution = Distribution(outcomes=outcomes)
         distribution.validate()

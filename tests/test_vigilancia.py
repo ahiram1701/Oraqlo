@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from oraqlo.forecaster.base import Distribution, Forecast
 from oraqlo.llm.base import LLMResponse
 from oraqlo.research import Fact, ResearchBrief
 from oraqlo.services.watch import Signal, Watch, WatchStore, moved, signals_from_texts
@@ -67,6 +68,24 @@ def _make_due(service, root):
     w.created_at = (datetime.now(UTC) - timedelta(days=2)).isoformat()
     w.last_check = None
     service.watches.save(w)
+
+
+def _legacy_version(service, root, outcomes):
+    """Una versión con OTROS escenarios, como las que se guardaban antes de fijarlos."""
+    service.store.ledger.record(
+        Forecast(
+            id="v2",
+            question="¿Sube?",
+            distribution=Distribution(outcomes=outcomes),
+            horizon=timedelta(days=60),
+            source="llm:m:prevision",
+            created_at=datetime.now(UTC),
+        )
+    )
+    w = service.watches.get(root)
+    w.chain.append("v2")
+    service.watches.save(w)
+    return "v2"
 
 
 def test_una_prevision_nueva_queda_vigilada_con_sus_senales(vigia):
@@ -234,12 +253,9 @@ def test_utilidades():
 def test_cada_version_se_resuelve_con_sus_propios_escenarios(vigia):
     """Si la versión nueva cambió los escenarios, la vieja no se puntúa con una etiqueta
     que nunca contempló: se descarta. Lo imprevisto para todas cuenta para todas."""
-    _, service, state = vigia
+    _, service, _ = vigia
     first = service.ask_forecast("¿Sube?", 60, research=False)["forecast"]["id"]
-    _make_due(service, first)
-    state["outcomes"] = {"sube mucho": 0.2, "sube poco": 0.3, "baja": 0.5}
-    service.watch_run()
-    latest = service.watches.get(first).latest
+    latest = _legacy_version(service, first, {"sube mucho": 0.2, "sube poco": 0.3, "baja": 0.5})
     resolved = service.resolve(latest, "sube mucho")
     ids = {r["id"] for r in resolved}
     assert latest in ids and first not in ids
@@ -247,12 +263,9 @@ def test_cada_version_se_resuelve_con_sus_propios_escenarios(vigia):
 
 
 def test_lo_imprevisto_puntua_en_todas_las_versiones(vigia):
-    _, service, state = vigia
+    _, service, _ = vigia
     first = service.ask_forecast("¿Sube?", 60, research=False)["forecast"]["id"]
-    _make_due(service, first)
-    state["outcomes"] = {"sube mucho": 0.2, "sube poco": 0.3, "baja": 0.5}
-    service.watch_run()
-    latest = service.watches.get(first).latest
+    latest = _legacy_version(service, first, {"sube mucho": 0.2, "sube poco": 0.3, "baja": 0.5})
     ids = {r["id"] for r in service.resolve(latest, "se suspendió la bolsa")}
     assert {first, latest} <= ids
 
