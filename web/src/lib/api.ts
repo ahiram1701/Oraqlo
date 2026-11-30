@@ -255,21 +255,35 @@ export interface Duel {
   winner: "oraqlo" | "mercado" | "empate" | null;
   /** El mercado ya daba el resultado por hecho al predecir: no cuenta. */
   already_decided?: boolean;
+  /** Sus supuestos citan un mercado de predicción: quizá no predijo a ciegas. */
+  contaminated?: boolean;
 }
 
-export interface DuelSummary {
+export interface DuelScore {
   resolved: number;
-  open: number;
   won: number;
   lost: number;
   tied: number;
-  already_decided?: number;
   oraqlo_brier: number | null;
   market_brier: number | null;
   chance_brier: number | null;
   /** 1 − brier/azar, la misma escala que Calibración. */
   oraqlo_skill?: number | null;
   market_skill?: number | null;
+  /** Brier de Oraqlo − Brier del mercado (< 0: mejor Oraqlo) y su intervalo del 95%. */
+  diff?: number | null;
+  diff_low?: number | null;
+  diff_high?: number | null;
+  /** Grupos de preguntas distintas: las casi iguales cuentan como una. */
+  clusters?: number;
+}
+
+export interface DuelSummary extends DuelScore {
+  open: number;
+  already_decided?: number;
+  contaminated?: number;
+  /** El marcador sin las que citan un mercado de predicción. */
+  clean?: DuelScore;
 }
 
 /** La pregunta sin la etiqueta interna del mercado («[polymarket:123] …»). */

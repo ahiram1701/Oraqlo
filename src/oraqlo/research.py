@@ -253,6 +253,7 @@ class Researcher:
         max_rounds: int = 4,
         max_fetches: int = 3,
         exclude_domains: tuple[str, ...] = (),
+        redact: Callable[[str], str] | None = None,
     ) -> None:
         self.web = web
         self.provider = provider
@@ -262,8 +263,10 @@ class Researcher:
         self.max_retries = max_retries
         self.max_rounds = max_rounds
         self.max_fetches = max_fetches
-        # Webs que no deben entrar (p. ej. Polymarket en la Práctica: el duelo es a ciegas).
+        # Webs que no deben entrar (en la Práctica, las del rival: el duelo es a ciegas).
         self.exclude_domains = tuple(d.lower() for d in exclude_domains)
+        # Quita del texto recuperado lo que no debe verse (ver oraqlo.blind).
+        self.redact = redact or (lambda text: text)
 
     def _allowed(self, url: str) -> bool:
         from urllib.parse import urlparse
@@ -334,7 +337,13 @@ class Researcher:
                 for result in self.web.search(query, max_results=self.results_per_query):
                     if result.url not in seen_urls and self._allowed(result.url):
                         seen_urls.add(result.url)
-                        sources.append(result)
+                        sources.append(
+                            SearchResult(
+                                title=self.redact(result.title),
+                                url=result.url,
+                                snippet=self.redact(result.snippet),
+                            )
+                        )
                         found += 1
             return found
 
@@ -385,7 +394,7 @@ class Researcher:
                         f"ronda {rounds}: leyendo a fondo {url}"
                         + (f" — {reason}" if reason else "")
                     )
-                    fetched[url] = self.web.fetch(url)
+                    fetched[url] = self.redact(self.web.fetch(url))
             else:  # "synthesize" o acción desconocida: cerrar la recolección
                 progress("suficiente información: sintetizando")
                 break
@@ -402,9 +411,9 @@ class Researcher:
             temperature=0.2,
         )
         facts = [
-            Fact(text=str(f.get("text", "")).strip(), source_url=str(f.get("source", "")).strip())
+            Fact(text=text, source_url=str(f.get("source", "")).strip())
             for f in data.get("facts", [])
-            if isinstance(f, dict) and str(f.get("text", "")).strip()
+            if isinstance(f, dict) and (text := self.redact(str(f.get("text", ""))).strip())
         ]
         if not facts:
             raise ResearchError("La síntesis no produjo hechos utilizables.")

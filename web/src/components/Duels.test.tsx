@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Duel } from "../lib/api";
 import { displayQuestion } from "../lib/api";
-import { DuelsCard, duelHeadline, filterDuels, sortDuels } from "./Duels";
+import { DuelsCard, contaminatedNote, duelHeadline, filterDuels, marginNote, sortDuels } from "./Duels";
 
 const duel = (id: string, over: Partial<Duel>): Duel => ({
   market_id: id,
@@ -39,6 +39,22 @@ describe("Duelos con el mercado", () => {
     expect(filterDuels(items, "abiertos").map((d) => d.market_id)).toEqual(["3"]);
     expect(sortDuels(items, "diferencia")[0].market_id).toBe("2");
     expect(sortDuels(items, "cierre")[0].market_id).toBe("3");
+  });
+
+  it("dice si la diferencia puede ser azar y cuántos quizá no fueron a ciegas", () => {
+    const base = { resolved: 10, open: 0, won: 5, lost: 5, tied: 0, oraqlo_brier: 0.33, market_brier: 0.32, chance_brier: 0.5 };
+    expect(marginNote(base)).toBeNull();
+    expect(marginNote({ ...base, diff_low: -0.02, diff_high: 0.04, clusters: 6 })).toBe(
+      "Diferencia no concluyente (6 grupos de preguntas distintas): con estos datos puede ser azar.",
+    );
+    expect(marginNote({ ...base, diff_low: 0.01, diff_high: 0.04, clusters: 10 })).toBe("El mercado acierta más, y no parece azar.");
+    expect(marginNote({ ...base, diff_low: -0.04, diff_high: -0.01 })).toMatch(/^Oraqlo acierta más/);
+    expect(contaminatedNote(base)).toBeNull();
+    expect(contaminatedNote({ ...base, contaminated: 2, clean: { ...base, resolved: 8 } })).toBe(
+      "2 citan un mercado de predicción: quizá no fueron a ciegas. Sin ellas, error (Brier): Oraqlo 0.33, mercado 0.32.",
+    );
+    render(<DuelsCard items={[duel("9", { contaminated: true })]} />);
+    expect(screen.getByText("Quizá no a ciegas")).toBeInTheDocument();
   });
 
   it("muestra cada duelo y deja filtrar", () => {

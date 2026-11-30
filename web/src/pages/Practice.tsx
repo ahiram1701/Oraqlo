@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { DuelsCard, decidedNote, duelHeadline } from "../components/Duels";
+import { DuelsCard, contaminatedNote, decidedNote, duelHeadline, marginNote } from "../components/Duels";
 import { HowToRead } from "../components/HowToRead";
 import { JobTimeline } from "../components/JobView";
 import { ChipGroup, FilteredEmpty, countLabel } from "../components/listControls";
@@ -34,6 +34,8 @@ export default function Practice() {
   const summary = s?.duels?.summary;
   const o = summary?.oraqlo_skill ?? null;
   const m = summary?.market_skill ?? null;
+  // Si la diferencia puede ser azar, nadie «va ganando».
+  const tie = summary?.diff_low != null && summary.diff_high != null && summary.diff_low <= 0 && summary.diff_high >= 0;
   const intervals = [30, 60, 120, 240, 720, 1440];
   if (s && !intervals.includes(s.interval_min)) intervals.push(s.interval_min);
   intervals.sort((a, b) => a - b);
@@ -50,10 +52,16 @@ export default function Practice() {
             <p className="mb-1 text-base font-medium" aria-live="polite">
               {duelHeadline(summary)}
             </p>
-            {decidedNote(summary) && <p className="mb-3 text-xs text-muted">{decidedNote(summary)}</p>}
+            {[marginNote(summary), decidedNote(summary), contaminatedNote(summary)]
+              .filter((note): note is string => note !== null)
+              .map((note) => (
+                <p key={note} className="mb-2 text-xs text-muted">
+                  {note}
+                </p>
+              ))}
             <div className="grid grid-cols-2 gap-3">
-              <Stat label="Oraqlo" skill={o} brier={summary?.oraqlo_brier} better={o != null && m != null && o > m + 0.005} />
-              <Stat label="Mercado (Polymarket)" skill={m} brier={summary?.market_brier} better={o != null && m != null && m > o + 0.005} />
+              <Stat label="Oraqlo" skill={o} brier={summary?.oraqlo_brier} better={!tie && o != null && m != null && o > m + 0.005} />
+              <Stat label="Mercado (Polymarket)" skill={m} brier={summary?.market_brier} better={!tie && o != null && m != null && m > o + 0.005} />
             </div>
             {o != null && o < 0.05 && <p className="mt-3 text-xs text-muted">Oraqlo aún no supera al azar en estas preguntas.</p>}
             <p className="mt-3 text-xs text-muted">

@@ -16,10 +16,12 @@ import logging
 import re
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
+from oraqlo.blind import contaminated
 from oraqlo.forecaster.aggregate import (
     NO_DATA_BASE_NOTE,
     NO_DATA_NOTE,
@@ -42,6 +44,7 @@ from oraqlo.forecaster.ensemble import MEMBER_SEP
 from oraqlo.llm.base import LLMProvider
 from oraqlo.llm.jsonchat import JsonChatError, chat_json
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast
+from oraqlo.memory.clusters import mean_interval, template_key
 from oraqlo.memory.recalibration import (
     DECIDED,
     MARKET_SOURCE,
@@ -221,14 +224,33 @@ def is_game(market: Market) -> bool:
     return bool(raw.get("gameStartTime") or raw.get("sportsMarketType"))
 
 
-def choose_markets(markets: list[Market], n: int) -> list[Market]:
+TEMPLATE_DAYS = 7
+MAX_PER_TEMPLATE = 3  # preguntas casi iguales por semana: las demás enseñan poco más
+
+
+def recent_templates(ledger: CalibrationLedger, now: datetime | None = None) -> Counter[str]:
+    """Cuántas preguntas de cada plantilla se predijeron en los últimos días."""
+    since = (now or datetime.now(UTC)) - timedelta(days=TEMPLATE_DAYS)
+    seen: dict[str, str] = {}
+    for f in [*ledger.open_forecasts, *(r.forecast for r in ledger.resolved_forecasts)]:
+        mid = extract_market_id(f.question)
+        if mid and f.created_at and f.created_at >= since:
+            seen[mid] = template_key(f.question)
+    return Counter(seen.values())
+
+
+def choose_markets(
+    markets: list[Market], n: int, recent: Mapping[str, int] | None = None
+) -> list[Market]:
     """Los `n` mercados que más enseñan: primero los inciertos (favorito ≤ 90%), uno por
     evento (no cinco líneas del mismo partido) y, a igualdad, los de más volumen.
 
     Como mucho MAX_GAMES_PER_RUN partidos por pasada: Polymarket está lleno de partidos
     de tenis poco conocidos y, sin límite, la Práctica aprendía casi solo de eso, que no
-    se parece a lo que se le pregunta a Oraqlo. Si no hay otra cosa, se rellena con
-    partidos: nunca se queda sin práctica."""
+    se parece a lo que se le pregunta a Oraqlo. Tampoco más de MAX_PER_TEMPLATE casi
+    iguales por semana (`recent`: las ya hechas por plantilla). Si no hay otra cosa, se
+    rellena con lo que haya: nunca se queda sin práctica."""
+    used: Counter[str] = Counter(recent or {})
     ranked = sorted(
         markets,
         key=lambda m: (max(m.outcomes.values(), default=1.0) > INFORMATIVE, -m.volume_24h),
@@ -243,9 +265,13 @@ def choose_markets(markets: list[Market], n: int) -> list[Market]:
             key = _event_key(m)
             if key in events:
                 continue
+            template = template_key(m.question)
             if strict and is_game(m) and games >= MAX_GAMES_PER_RUN:
                 continue
+            if strict and used[template] >= MAX_PER_TEMPLATE:
+                continue
             chosen.append(m)
+            used[template] += 1
             events.add(key)
             games += is_game(m)
     return chosen
@@ -455,6 +481,7 @@ class PracticeEngine:
                 if m.id not in known  # por si el cliente no sabe excluir
             ],
             n,
+            recent_templates(self.ledger),
         )
         if not candidates:
             progress("sin mercados nuevos que predecir")
@@ -680,6 +707,8 @@ def duels(ledger: CalibrationLedger) -> dict:
             "chance_brier": chance_brier(ro) if done and ro else None,
             "winner": None,
             "already_decided": decided,
+            # Sus supuestos citan un mercado de predicción: quizá no fue a ciegas.
+            "contaminated": contaminated(fo),
         }
         if done and ro and rm and not decided:
             diff = ro.brier - rm.brier
@@ -689,25 +718,46 @@ def duels(ledger: CalibrationLedger) -> dict:
     items.sort(key=lambda d: d["resolved_at"] or d["created_at"] or "", reverse=True)
     resolved = [d for d in items if d["status"] == "resuelto" and not d["already_decided"]]
 
-    def mean(key: str) -> float | None:
-        return sum(d[key] for d in resolved) / len(resolved) if resolved else None
-
+    blind = [d for d in resolved if not d["contaminated"]]
     return {
         "items": items,
         "summary": {
-            "resolved": len(resolved),
             "open": sum(d["status"] == "abierto" for d in items),
             "already_decided": sum(d["already_decided"] for d in items),
-            "won": sum(d["winner"] == "oraqlo" for d in resolved),
-            "lost": sum(d["winner"] == "mercado" for d in resolved),
-            "tied": sum(d["winner"] == "empate" for d in resolved),
-            "oraqlo_brier": mean("oraqlo_brier"),
-            "market_brier": mean("market_brier"),
-            "chance_brier": mean("chance_brier"),
-            # «% mejor que el azar», la misma escala que Calibración.
-            "oraqlo_skill": _skill(mean("oraqlo_brier"), mean("chance_brier")),
-            "market_skill": _skill(mean("market_brier"), mean("chance_brier")),
+            **_duel_score(resolved),
+            # Lo mismo sin las que citan un mercado de predicción.
+            "contaminated": len(resolved) - len(blind),
+            "clean": _duel_score(blind),
         },
+    }
+
+
+def _duel_score(resolved: list[dict]) -> dict:
+    """El marcador de unos duelos, con el margen de la diferencia con el mercado."""
+
+    def mean(key: str) -> float | None:
+        return sum(d[key] for d in resolved) / len(resolved) if resolved else None
+
+    diffs = [d["oraqlo_brier"] - d["market_brier"] for d in resolved]
+    keys = [template_key(d["question"]) for d in resolved]
+    interval = mean_interval(diffs, keys)
+    return {
+        "resolved": len(resolved),
+        "won": sum(d["winner"] == "oraqlo" for d in resolved),
+        "lost": sum(d["winner"] == "mercado" for d in resolved),
+        "tied": sum(d["winner"] == "empate" for d in resolved),
+        "oraqlo_brier": mean("oraqlo_brier"),
+        "market_brier": mean("market_brier"),
+        "chance_brier": mean("chance_brier"),
+        # «% mejor que el azar», la misma escala que Calibración.
+        "oraqlo_skill": _skill(mean("oraqlo_brier"), mean("chance_brier")),
+        "market_skill": _skill(mean("market_brier"), mean("chance_brier")),
+        # Brier de Oraqlo menos el del mercado (< 0: mejor Oraqlo), con su intervalo del
+        # 95%, y en cuántos grupos de preguntas distintas se reparten.
+        "diff": sum(diffs) / len(diffs) if diffs else None,
+        "diff_low": interval[0] if interval else None,
+        "diff_high": interval[1] if interval else None,
+        "clusters": len(set(keys)),
     }
 
 

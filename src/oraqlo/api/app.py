@@ -1215,11 +1215,21 @@ def create_app(
     ) -> dict:
         return service.calibration(kind=kind, model=model or None, days=days)
 
+    evaluate_lock = threading.Lock()
+    evaluate_cache: dict[str, Any] = {}
+
     @app.get("/api/evaluate")
     def evaluate_view() -> dict:
         from oraqlo.evaluate import evaluate
 
-        return evaluate(service.store.ledger)
+        # Caro con mucho historial: solo se recalcula cuando el ledger cambia, y una vez
+        # aunque lo pidan a la vez el celular y el PC.
+        ledger = service.store.ledger
+        with evaluate_lock:
+            key = (id(ledger), ledger.version)
+            if evaluate_cache.get("key") != key:
+                evaluate_cache.update(key=key, value=evaluate(ledger))
+            return evaluate_cache["value"]
 
     # ── objetivos ─────────────────────────────────────────────────────────
 
