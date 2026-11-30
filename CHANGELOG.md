@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.21.0](https://github.com/ahiram1701/Oraqlo/compare/v0.20.0...v0.21.0) (2026-11-30)
+
+
+### Novedades
+
+* el mercado pesa lo que ha demostrado y el comité se compara en igualdad ([#111](https://github.com/ahiram1701/Oraqlo/issues/111)) ([9b5b241](https://github.com/ahiram1701/Oraqlo/commit/9b5b2413bb8a1539edfb6c1177e6429ae5d79ba6))
+* Oraqlo busca cómo acabaron tus predicciones y te lo propone ([#109](https://github.com/ahiram1701/Oraqlo/issues/109)) ([4a2b011](https://github.com/ahiram1701/Oraqlo/commit/4a2b0112572b76627b18fc446d3008a8f00be30f))
+
 ## [0.20.0](https://github.com/ahiram1701/Oraqlo/compare/v0.19.2...v0.20.0) (2026-11-30)
 
 
