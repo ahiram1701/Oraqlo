@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/ahiram1701/Oraqlo/compare/v0.21.0...v0.22.0) (2026-11-30)
+
+
+### Novedades
+
+* la Práctica entrena también a medio plazo, con Manifold y varias opciones ([#112](https://github.com/ahiram1701/Oraqlo/issues/112)) ([b85bc06](https://github.com/ahiram1701/Oraqlo/commit/b85bc0627a763311f80abc523a0af7ea3fe24889))
+
 ## [0.21.0](https://github.com/ahiram1701/Oraqlo/compare/v0.20.0...v0.21.0) (2026-11-30)
 
 
