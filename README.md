@@ -21,7 +21,7 @@ No "predice todo" ni "controla la realidad": la realidad es caótica, parcialmen
 |---|---|
 | **Preguntar** | Previsión rápida (1 llamada), análisis completo (el LLM redacta acciones y escenarios, simula y debate) o **lograr objetivo** (plan, palancas, hitos y *uplift* medible). Con investigación web opcional; si internet no basta, te pregunta lo que solo tú sabes (o sigue sin preguntar si lo prefieres). |
 | **Objetivos** | Seguimiento: palancas ordenadas por cuánto suben tu probabilidad por unidad de esfuerzo («haz esto primero»), check-ins en lenguaje natural, trayectoria de P(objetivo), hitos con aviso de vencidos, re-planificación y cierre. Oraqlo vigila las condiciones externas y hace check-ins automáticos si cambian. |
-| **Predicciones** | Lo que Oraqlo previó y aún no sabes cómo acabó: lo marcas con un toque (o escribes la cifra, si era de cantidad) y así aprende. Las **vigiladas** se revisan solas: si hay novedades, Oraqlo vuelve a predecir, te avisa y guarda cómo se movió. |
+| **Predicciones** | Lo que Oraqlo previó y aún no sabes cómo acabó: lo marcas con un toque (o escribes la cifra, si era de cantidad) y así aprende. De las que ya deberían saberse, Oraqlo busca en internet cómo acabaron y te propone el resultado con sus fuentes: tú confirmas o dices que no. Las **vigiladas** se revisan solas: si hay novedades, Oraqlo vuelve a predecir, te avisa y guarda cómo se movió. |
 | **Práctica** | Auto-mejora con Polymarket, solo lectura. Oraqlo predice sin ver el precio y compara su Brier con el de la multitud. Corre sola en el servidor. |
 | **Calibración** | Diagrama de fiabilidad y Brier por fuente/modelo. |
 | **Caso · Historial · Ajustes** | Editor de casos, informes en Markdown, roles, proveedores, notificaciones y actualizaciones. |

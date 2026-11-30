@@ -17,6 +17,7 @@ import {
   type Forecast,
   type ForecastKind,
   type ResolvedForecast,
+  type ResultProposal,
   type WatchView,
 } from "../lib/api";
 import { useStoredState } from "../lib/useStoredState";
@@ -381,6 +382,7 @@ export function OpenForecast({ f }: { f: Forecast }) {
           {f.watch?.enabled && <Badge>{f.watch.versions > 1 ? `vigilada · ${f.watch.versions} versiones` : "vigilada"}</Badge>}
         </p>
       </button>
+      {f.proposal && <ProposalPanel id={f.id} proposal={f.proposal} onConfirm={choose} />}
       {open && (
         <div className="space-y-3 border-t border-line p-3">
           <p className="text-sm font-medium">¿Qué pasó?</p>
@@ -437,6 +439,46 @@ export function OpenForecast({ f }: { f: Forecast }) {
           <WatchPanel id={f.id} watch={f.watch ?? null} top={top?.[0]} />
         </div>
       )}
+    </div>
+  );
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+/** Lo que Oraqlo encontró sobre cómo acabó: un toque confirma (con «Deshacer») o rechaza. */
+function ProposalPanel({ id, proposal, onConfirm }: { id: string; proposal: ResultProposal; onConfirm: (outcome: string) => void }) {
+  const qc = useQueryClient();
+  const reject = useMutation({
+    mutationFn: () => api.post(`/ledger/${id}/proposal/reject`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["ledger"] }),
+  });
+  return (
+    <div className="space-y-2 border-t border-line p-3 text-sm">
+      <p>
+        Parece que pasó <b>{proposal.label}</b>
+        {proposal.outcome !== proposal.label && <> ({proposal.outcome})</>}.
+        {proposal.why && <span className="text-muted"> {proposal.why}</span>}
+      </p>
+      <p className="flex flex-wrap gap-x-3 text-xs">
+        {proposal.sources.map((url) => (
+          <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+            {host(url)}
+          </a>
+        ))}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => onConfirm(proposal.outcome)}>Confirmar</Button>
+        <Button variant="secondary" disabled={reject.isPending} onClick={() => reject.mutate()}>
+          No es así
+        </Button>
+      </div>
+      <ErrorNote error={reject.error} />
     </div>
   );
 }

@@ -18,6 +18,16 @@ export interface Forecast {
   watch?: WatchView | null;
   /** Práctica vencida: fase de la resolución en Polymarket (pendiente, proposed, disputed). */
   market_status?: string | null;
+  /** Lo que Oraqlo encontró en internet sobre cómo acabó: se confirma o se rechaza. */
+  proposal?: ResultProposal | null;
+}
+
+export interface ResultProposal {
+  outcome: string;
+  label: string;
+  why: string;
+  sources: string[];
+  at: string;
 }
 
 /** Lo que Oraqlo vigila por su cuenta de una previsión u objetivo. */
@@ -40,6 +50,7 @@ export interface OptionsView {
   watch_interval_hours: number;
   watch_daily_budget: number;
   watch_alert_points: number;
+  propose_results: boolean;
   metaculus: boolean;
   metaculus_hint: string | null;
   web_search: boolean;

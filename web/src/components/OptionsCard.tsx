@@ -127,6 +127,16 @@ export default function OptionsCard() {
               onSave={(v) => save.mutate({ watch_alert_points: v })}
             />
           </div>
+          <div className="space-y-2 border-t border-line pt-4">
+            <Toggle
+              checked={o.propose_results}
+              onChange={(v) => local && save.mutate({ propose_results: v })}
+              label="Buscar cómo acabaron las predicciones vencidas y proponérmelo"
+            />
+            <p className="text-xs text-muted">
+              Siempre decides tú. Los objetivos no se buscan, y las preguntas que el modelo reconoce como privadas tampoco.
+            </p>
+          </div>
           <ErrorNote error={save.error} />
         </div>
       )}

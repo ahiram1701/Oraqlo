@@ -60,6 +60,7 @@ from oraqlo.memory.recalibration import Recalibration, llm_source, user_resolvab
 from oraqlo.panel import ROLE_PROMPTS, RoleConfig, SequentialPanel
 from oraqlo.report import render_goal_report_markdown, render_report_markdown, slugify
 from oraqlo.research import ResearchBrief, Researcher
+from oraqlo.services import resolver
 from oraqlo.services import watch as watching
 from oraqlo.services.serialize import forecast_json, goal_json, resolved_json, to_jsonable
 from oraqlo.simulator.base import TreeSearchEngine
@@ -238,6 +239,7 @@ class OraqloService:
         "watch_interval_hours": ("watch", "interval_hours"),
         "watch_daily_budget": ("watch", "daily_budget"),
         "watch_alert_points": ("watch", "alert_points"),
+        "propose_results": ("watch", "propose_results"),
     }
 
     def options(self) -> dict:
@@ -1105,6 +1107,68 @@ class OraqloService:
             and f.created_at + f.horizon <= now
         ]
 
+    # ── resolución asistida (ver services.resolver) ───────────────────────
+
+    @property
+    def proposals(self) -> resolver.ProposalStore:
+        return resolver.ProposalStore(self.store.settings)
+
+    def _resolve_checks_today(self) -> int:
+        state = self.store.settings.get("resolution-checks", {}) or {}
+        return int(state.get(date.today().isoformat(), 0))
+
+    def resolve_due(self, now: datetime | None = None) -> list[Forecast]:
+        """Vencidas cuyo resultado toca buscar, dentro del presupuesto de hoy. Los
+        objetivos no: cómo acabaron solo lo sabe el usuario."""
+        options = self.options()
+        if not options.get("propose_results") or not options.get("web_search"):
+            return []
+        now = now or datetime.now(UTC)
+        budget = resolver.DAILY_BUDGET - self._resolve_checks_today()
+        if budget <= 0:
+            return []
+        due = []
+        for f in self.overdue_forecasts(now):
+            if scorecard.forecast_kind(f.source, f.question) == "objetivo":
+                continue
+            known = self.proposals.get(f.id)
+            if known is None or known.due(now):
+                due.append(f)
+        return due[:budget]
+
+    def resolve_check(self, emit: Emit = _noop) -> dict:
+        """Busca cómo acabaron las vencidas y guarda propuestas. No resuelve ninguna."""
+        found, errors, checked = [], [], 0
+        web = OllamaWebClient()
+        provider, r = self._role("investigador")
+        for f in self.resolve_due():
+            emit("log", {"msg": f"Buscando qué pasó: {f.question[:80]}"})
+            checked += 1
+            today = date.today().isoformat()
+            self.store.settings.set("resolution-checks", {today: self._resolve_checks_today() + 1})
+            now = datetime.now(UTC)
+            try:
+                proposal = resolver.propose(f, provider, r.model, web, now)
+            except Exception as e:
+                log.exception("No se pudo buscar el resultado de %s", f.id)
+                errors.append(f"{f.question[:60]}: {e}")
+                proposal = resolver.Proposal(resolver.UNKNOWN, now.isoformat())
+            # Mientras se buscaba, el usuario pudo resolverla o descartarla.
+            if all(o.id != f.id for o in self.store.ledger.open_forecasts):
+                continue
+            self.proposals.save(f.id, proposal)
+            if proposal.status == resolver.FOUND:
+                found.append({"id": f.id, "question": f.question, "label": proposal.label})
+        return {"kind": "resolve_check", "checked": checked, "found": found, "errors": errors}
+
+    def reject_proposal(self, forecast_id: str) -> None:
+        """«No es así»: no se vuelve a proponer para esta predicción."""
+        known = self.proposals.get(forecast_id)
+        if known is None or known.status != resolver.FOUND:
+            raise KeyError(f"No hay una propuesta para {forecast_id}")
+        known.status = resolver.REJECTED
+        self.proposals.save(forecast_id, known)
+
     def ledger_view(self) -> dict:
         ledger = self.store.ledger
         overdue = {f.id for f in self.overdue_forecasts()}
@@ -1122,6 +1186,11 @@ class OraqloService:
             key=lambda f: f.id not in overdue,
         )
 
+        def with_proposal(item: dict) -> dict:
+            known = self.proposals.get(item["id"]) if item["id"] in overdue else None
+            item["proposal"] = known.view() if known else None
+            return item
+
         def with_watch(item: dict) -> dict:
             w = by_latest.get(item["id"])
             item["watch"] = w.view() if w else None
@@ -1137,7 +1206,9 @@ class OraqloService:
 
         return {
             "overdue": len(overdue),
-            "open": [with_market(with_watch(forecast_json(f))) for f in open_forecasts],
+            "open": [
+                with_proposal(with_market(with_watch(forecast_json(f)))) for f in open_forecasts
+            ],
             "resolved": [
                 with_watch(resolved_json(r))
                 for r in reversed(ledger.resolved_forecasts)
@@ -1168,6 +1239,7 @@ class OraqloService:
                 continue
             members = self._members_of(fid, ledger.open_forecasts)
             ledger.discard(fid)
+            self.proposals.delete(fid)
             for mid in members:
                 ledger.discard(mid)
         if w is not None:
@@ -1228,6 +1300,8 @@ class OraqloService:
                 for mid in [fid, *self._members_of(fid, ledger.open_forecasts)]:
                     ledger.discard(mid)
         resolve_group(ledger, forecast_id, outcome)
+        for fid in chain:
+            self.proposals.delete(fid)
         if w is not None:
             w.enabled = False
             self.watches.save(w)
