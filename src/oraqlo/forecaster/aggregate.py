@@ -85,6 +85,12 @@ def pool_log_odds(
     return {k: u / total for k, u in unnorm.items()}
 
 
+def mix(models: dict[str, float], market: dict[str, float], share: float) -> dict[str, float]:
+    """Los modelos y el mercado en log-odds, con `share` (0-1) para el mercado."""
+    other = {k: market.get(k, 0.0) for k in models}
+    return clamp(pool_log_odds([models, other], [1 - share, share]))
+
+
 def power(outcomes: dict[str, float], a: float) -> dict[str, float]:
     """Recalibración por potencia: p'ₖ ∝ pₖ^a.
 

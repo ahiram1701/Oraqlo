@@ -8,8 +8,8 @@ mejora una predicción combinada es que los errores sean independientes, así qu
   además, mira la pregunta con un ENFOQUE distinto (tasa base, datos del caso,
   abogado del diablo, ritmo en el tiempo);
 - se combinan en log-odds (`pool_log_odds`) con un peso por modelo que sale de su
-  habilidad frente al azar en la Práctica COMPARADA con la media del comité (lo que
-  cuenta es acertar más que los demás), acercada a esa media mientras haya pocos
+  habilidad frente al azar en la Práctica COMPARADA con la de los demás en las mismas
+  preguntas (lo que cuenta es acertar más que ellos, no que te toquen fáciles), acercada a esa media mientras haya pocos
   casos (encogimiento bayesiano con `PRIOR_N` casos ficticios);
 - quien, con historial suficiente, va claramente por detrás del mejor se sienta en
   el banquillo (peso 0) y, en el comité automático, otra familia ocupa su sitio;
@@ -134,37 +134,72 @@ def member_source(model: str) -> str:
     return f"llm:{model}:{MEMBER_KIND}"
 
 
-def _history_sources(model: str) -> set[str]:
-    """Filas del ledger que cuentan como historial de una voz. El mercado de Polymarket
-    ya tiene historial antes de ser voz: es el rival de la Práctica."""
-    from oraqlo.memory.recalibration import MARKET_SOURCE
-
-    sources = {member_source(model)}
-    if model == "mercado:polymarket":
-        sources.add(MARKET_SOURCE)
-    return sources
-
-
 def model_skill(ledger: CalibrationLedger, model: str, decided: set[str]) -> tuple[float, int]:
     """(habilidad frente al azar, n) de las respuestas de `model` como miembro del comité
-    (o de una voz como el mercado), sin las preguntas que ya se sabían."""
-    from oraqlo.memory.recalibration import market_id_of
+    (o de una voz como el mercado), sin las preguntas que ya se sabían. Corregida por la
+    dificultad de las preguntas que le tocaron: ver `fair_advantages`."""
+    rows = fair_advantages(answers(ledger, decided)).get(canonical_model(model), {})
+    chance = sum(c for _a, c in rows.values())
+    return (sum(a for a, _c in rows.values()) / chance if chance else 0.0), len(rows)
 
-    sources = _history_sources(model)
-    rows = [
-        r
-        for r in ledger.resolved_forecasts
-        if r.forecast.source in sources and market_id_of(r.forecast.question) not in decided
-    ]
-    if not rows:
-        return 0.0, 0
-    brier = sum(r.brier for r in rows) / len(rows)
-    chance = 0.0
-    for r in rows:
+
+_DATE_TAG = re.compile(r":\d{4}$")
+
+
+def canonical_model(model: str) -> str:
+    """El mismo modelo con otro nombre comparte historial: «x:cloud», «x-cloud» y «x:1017»
+    son «x» («x:120b» no: es otro tamaño). Solo para los pesos."""
+    return _DATE_TAG.sub("", model.removesuffix(":cloud").removesuffix("-cloud"))
+
+
+# {pregunta: {voz: (Brier, Brier del azar)}}
+Answers = dict[str, dict[str, tuple[float, float]]]
+
+
+def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
+    """Lo que sacó cada voz en cada pregunta resuelta (sin las que ya se sabían)."""
+    from oraqlo.forecaster.ensemble import MEMBER_SEP
+    from oraqlo.memory.recalibration import MARKET_SOURCE, is_member, market_id_of, model_of
+
+    out: Answers = {}
+    for r in ledger.resolved_forecasts:
+        source = r.forecast.source
+        if source == MARKET_SOURCE:
+            voice = "mercado:polymarket"
+        elif is_member(source):
+            voice = canonical_model(model_of(source) or source)
+        else:
+            continue
+        mid = market_id_of(r.forecast.question)
+        if mid in decided:
+            continue
+        key = mid or r.forecast.id.split(MEMBER_SEP, 1)[0]
         labels = list(r.forecast.distribution.outcomes) or [r.actual_outcome]
-        chance += multiclass_brier({k: 1 / len(labels) for k in labels}, r.actual_outcome)
-    chance /= len(rows)
-    return (1 - brier / chance if chance else 0.0), len(rows)
+        chance = multiclass_brier({k: 1 / len(labels) for k in labels}, r.actual_outcome)
+        out.setdefault(key, {})[voice] = (r.brier, chance)
+    return out
+
+
+def fair_advantages(data: Answers) -> dict[str, dict[str, tuple[float, float]]]:
+    """{voz: {pregunta: (ventaja sobre el azar, Brier del azar)}} en igualdad de condiciones.
+
+    Cada voz respondió preguntas distintas: la que tocó las fáciles parecía mejor. A su
+    ventaja en cada pregunta se le resta la media de los modelos que la respondieron y se
+    le suma la media general; así se compara en la misma escala de siempre. Donde no hay
+    nadie más con quien comparar, queda la ventaja tal cual. El mercado no entra en la
+    media (responde a casi todas), pero se corrige igual."""
+    means: dict[str, float] = {}
+    for key, voices in data.items():
+        models = [c - b for v, (b, c) in voices.items() if not is_extra_voice(v)]
+        if len(models) >= 2:
+            means[key] = sum(models) / len(models)
+    overall = sum(means.values()) / len(means) if means else 0.0
+    out: dict[str, dict[str, tuple[float, float]]] = {}
+    for key, voices in data.items():
+        shift = overall - means[key] if key in means else 0.0
+        for voice, (brier, chance) in voices.items():
+            out.setdefault(voice, {})[key] = (chance - brier + shift, chance)
+    return out
 
 
 def skill_weights(stats: dict[str, tuple[float, int]]) -> dict[str, float]:
@@ -199,7 +234,13 @@ def model_weights(ledger: CalibrationLedger, models: Iterable[str]) -> dict[str,
     decided = decided_markets(
         [*ledger.open_forecasts, *(r.forecast for r in ledger.resolved_forecasts)]
     )
-    return skill_weights({m: model_skill(ledger, m, decided) for m in dict.fromkeys(models)})
+    fair = fair_advantages(answers(ledger, decided))
+    stats = {}
+    for m in dict.fromkeys(models):
+        rows = fair.get(canonical_model(m), {})
+        chance = sum(c for _a, c in rows.values())
+        stats[m] = (sum(a for a, _c in rows.values()) / chance if chance else 0.0, len(rows))
+    return skill_weights(stats)
 
 
 def benched(weights: dict[str, float]) -> list[str]:

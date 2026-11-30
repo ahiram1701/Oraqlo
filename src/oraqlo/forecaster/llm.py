@@ -26,6 +26,7 @@ from oraqlo.forecaster.aggregate import (
     NO_DATA_BASE_NOTE,
     NO_DATA_NOTE,
     clamp,
+    mix,
     parse_base_rate,
     pool_log_odds,
     temper_without_data,
@@ -74,6 +75,8 @@ _SYSTEM_PROMPT = (
     '"numeric": {"unit": "<unidad>", "bins": [[null, 10], [10, 20], [20, null]]} con un '
     "par [desde, hasta) por escenario, en el mismo orden."
 )
+
+DISAGREE = 0.2  # diferencia con el mercado que merece avisar
 
 _FIXED_LABELS = (
     "Estima de forma independiente. Usa EXACTAMENTE estos escenarios, con estas mismas "
@@ -187,6 +190,7 @@ class LLMForecaster(Forecaster):
         decompose: bool = False,
         reference: Callable[[str], str] | None = None,
         weigh: Callable[[list[str]], dict[str, float]] | None = None,
+        market_share: Callable[[str], float] | None = None,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -208,6 +212,9 @@ class LLMForecaster(Forecaster):
         self.reference = reference
         # Pesos de las voces que no traía `weights` (el mercado, la estructura…).
         self.weigh = weigh
+        # Cuánto pesa el mercado (por plataforma) frente a todos los modelos juntos. Sin
+        # esto entra como una voz más.
+        self.market_share = market_share
         # Lo que dijo cada voz en la última previsión (para registrarlo aparte).
         self.last_members: dict[str, dict[str, float]] = {}
         # Detalle de las voces extra de la última previsión (mercado, partes).
@@ -386,10 +393,28 @@ class LLMForecaster(Forecaster):
             missing = [n for n in names if n not in weights]
             if missing:
                 weights.update(self.weigh(missing))
-        outcomes, per_model = combine([*draws, *extra], weights or None)
+        has_market = "market" in self.last_extras
+        share = None
+        if has_market and self.market_share is not None:
+            # En dos pasos: los modelos (y las partes) entre sí, y luego con el mercado.
+            market_voice = str(self.last_extras["market"]["voice"])
+            market = dict(self.last_extras["market"]["outcomes"])
+            share = self.market_share(str(self.last_extras["market"]["platform"]))
+            rest_extra = [(v, d) for v, d in extra if v != market_voice]
+            models, per_model = combine([*draws, *rest_extra], weights or None)
+            outcomes = mix(models, market, share)
+            gap = max(abs(models[k] - market.get(k, 0.0)) for k in models)
+            # Los pesos que se enseñan: la cuota para el mercado y el resto, entre los demás.
+            named = {m: (weights or {}).get(m, 1.0) for m in per_model}
+            total_w = sum(named.values()) or 1.0
+            weights = {m: w / total_w * (1 - share) for m, w in named.items()}
+            weights[market_voice] = share
+            per_model = {**per_model, market_voice: clamp(market)}
+        else:
+            outcomes, per_model = combine([*draws, *extra], weights or None)
+            gap = 0.0
         self.last_members = per_model if len(per_model) > 1 else {}
         notes: list[str] = []
-        has_market = "market" in self.last_extras
         if not state.entities and not has_market:  # nada investigado ni observado: intuición
             base = pool_log_odds(bases) if bases else None
             outcomes = temper_without_data(outcomes, base)
@@ -403,11 +428,16 @@ class LLMForecaster(Forecaster):
         for key in ("market", "structure"):
             if key in self.last_extras:
                 notes.append(self.last_extras[key]["note"])
+        if gap >= DISAGREE:
+            notes.append(
+                f"Los modelos y el mercado discrepan en {gap:.0%}: mira qué sabe uno que no "
+                "sepa el otro."
+            )
         if len(per_model) > 1:
             notes.append(weights_note(weights, per_model))
         elif len(draws) > 1:
             notes.append(f"Agregado de {len(draws)} estimaciones independientes del modelo.")
-        if self.recalibration is not None:
+        if self.recalibration is not None and share is None:
             from oraqlo.memory.recalibration import group_key
             from oraqlo.memory.scorecard import forecast_kind
 

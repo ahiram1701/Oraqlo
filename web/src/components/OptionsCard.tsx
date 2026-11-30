@@ -75,8 +75,8 @@ export default function OptionsCard() {
               label="Usar mercados de predicción como una voz más"
             />
             <p className="text-xs text-muted">
-              Si en {o.metaculus ? "Polymarket, Manifold o Metaculus" : "Polymarket o Manifold"} se apuesta sobre exactamente lo mismo, su precio entra
-              en el comité con el peso que se gane acertando. Solo lectura: no se apuesta nada.
+              Si en {o.metaculus ? "Polymarket, Manifold o Metaculus" : "Polymarket o Manifold"} se apuesta sobre exactamente lo mismo, su precio se mezcla
+              con los modelos según lo que haya acertado. Solo lectura: no se apuesta nada.
             </p>
             {o.markets && <MetaculusToken options={o} local={local} />}
             <Toggle

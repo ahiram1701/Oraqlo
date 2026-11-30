@@ -12,6 +12,7 @@ aprendido de los DEMÁS, así una mejora no es la propia respuesta copiada.
   con el mismo peso y con los pesos aprendidos (cada pregunta, con los pesos que
   salían sin ella), y la combinación sin las voces extra para ver lo que aportan.
 - El mercado en las mismas preguntas de la Práctica, como referencia.
+- La mezcla con el mercado, en validación TEMPORAL (solo con lo resuelto hasta entonces).
 
 Cifras: n, Brier medio y «% mejor que el azar» (1 − Brier/azar).
 """
@@ -22,9 +23,17 @@ import math
 from collections import defaultdict
 
 from oraqlo.forecaster.aggregate import clamp, pool_log_odds, power
-from oraqlo.forecaster.committee import is_extra_voice, skill_weights
+from oraqlo.forecaster.committee import (
+    answers,
+    canonical_model,
+    fair_advantages,
+    is_extra_voice,
+    skill_weights,
+)
 from oraqlo.forecaster.ensemble import MEMBER_SEP
+from oraqlo.memory.blend import learn_share, practice_duels, temporal
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast, multiclass_brier
+from oraqlo.memory.clusters import mean_interval
 from oraqlo.memory.recalibration import (
     GRID,
     MIN_GROUP,
@@ -176,6 +185,10 @@ def evaluate(ledger: CalibrationLedger) -> dict:
                 totals[m][0] += r.brier
                 totals[m][1] += chance_brier(r)
                 totals[m][2] += 1
+        # Igual que en la app: en las mismas preguntas y juntando los nombres de un modelo.
+        fair = fair_advantages(answers(ledger, decided))
+        adv = {v: sum(a for a, _c in rows.values()) for v, rows in fair.items()}
+        base = {v: sum(c for _a, c in rows.values()) for v, rows in fair.items()}
         equal, learned, chances = [], [], []
         plain, plain_chances = [], []  # solo modelos, en las preguntas con voces extra
         with_extra = []
@@ -187,10 +200,13 @@ def evaluate(ledger: CalibrationLedger) -> dict:
                 for r in q.values()
             ]
             stats = {}
-            for m, r in q.items():
-                b, c, n = totals[m]
-                b, c, n = b - r.brier, c - chance_brier(r), n - 1  # sin esta pregunta
-                stats[m] = (1 - b / c if n and c else 0.0, n)
+            key = market_id_of(r0.forecast.question) or r0.forecast.id.split(MEMBER_SEP, 1)[0]
+            for m in q:
+                v = canonical_model(m)
+                a, c = fair.get(v, {}).get(key, (0.0, 0.0))  # sin esta pregunta
+                left = base.get(v, 0.0) - c
+                n = len(fair.get(v, {})) - (1 if key in fair.get(v, {}) else 0)
+                stats[m] = ((adv[v] - a) / left if n and left > 0 else 0.0, n)
             learned_w = skill_weights(stats)  # la misma fórmula que usa la app
             weights = [learned_w[m] for m in q]
             if not any(weights):
@@ -248,7 +264,53 @@ def evaluate(ledger: CalibrationLedger) -> dict:
             _row("Mercado (Polymarket)", [m.brier for _o, m in pairs_market], chances),
         ]
 
-    return {"n": len(valid), "models": models, "committee": committee, "market": market}
+    return {
+        "n": len(valid),
+        "models": models,
+        "committee": committee,
+        "market": market,
+        "blend": _blend(ledger),
+    }
+
+
+PRICE_BANDS = ((0.0, 0.75, "hasta 75%"), (0.75, 0.9, "75-90%"), (0.9, 1.01, "más de 90%"))
+
+
+def _blend(ledger: CalibrationLedger) -> dict | None:
+    """La mezcla de Oraqlo y el mercado, en validación temporal: cada duelo con la cuota
+    que se conocía al predecirlo."""
+    duels = practice_duels(ledger)
+    tested = temporal(duels)
+    if not tested:
+        return None
+
+    def rows(items: list) -> list[dict]:
+        chances = [
+            multiclass_brier({k: 1 / len(d.final) for k in d.final}, d.actual) for d, _ in items
+        ]
+        keys = [d.template for d, _m in items]
+        mixed = [multiclass_brier(m, d.actual) for d, m in items]
+        market = [multiclass_brier(d.market, d.actual) for d, _m in items]
+        gap = mean_interval([a - b for a, b in zip(mixed, market, strict=True)], keys)
+        sure = gap is not None and (gap[0] > 0 or gap[1] < 0)
+        note = "cuota de lo ya resuelto entonces" + ("" if sure else "; diferencia no concluyente")
+        return [
+            _row("Oraqlo", [multiclass_brier(d.final, d.actual) for d, _m in items], chances),
+            _row("Mercado (Polymarket)", market, chances),
+            _row("Oraqlo + mercado", mixed, chances, note),
+        ]
+
+    clean = [(d, m) for d, m in tested if d.clean]
+    return {
+        "share": learn_share(duels),
+        "rows": rows(tested),
+        "clean": rows(clean) if clean else None,
+        "by_price": [
+            {"band": name, "rows": rows(items)}
+            for lo, hi, name in PRICE_BANDS
+            if (items := [(d, m) for d, m in clean if lo <= d.favorite < hi])
+        ],
+    }
 
 
 def format_report(report: dict) -> str:
@@ -270,4 +332,14 @@ def format_report(report: dict) -> str:
     if report["market"]:
         out.append("\nFrente al mercado, en las mismas preguntas:")
         out += [line(r) for r in report["market"]]
+    if report.get("blend"):
+        b = report["blend"]
+        out.append(f"\nMezcla con el mercado (cuota aprendida {b['share']:.0%}), todas:")
+        out += [line(r) for r in b["rows"]]
+        if b["clean"]:
+            out.append("\n… sin las que citan un mercado de predicción:")
+            out += [line(r) for r in b["clean"]]
+        for group in b["by_price"]:
+            out.append(f"\n… favorito del mercado {group['band']}:")
+            out += [line(r) for r in group["rows"]]
     return "\n".join(out)
