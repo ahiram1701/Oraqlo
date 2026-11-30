@@ -145,6 +145,7 @@ class OptionsIn(BaseModel):
     watch_interval_hours: float | None = Field(None, ge=1, le=24 * 30)
     watch_daily_budget: int | None = Field(None, ge=0, le=100)
     watch_alert_points: float | None = Field(None, ge=1, le=100)
+    propose_results: bool | None = None
 
 
 class WatchIn(BaseModel):
@@ -234,6 +235,18 @@ def create_app(
             for alert in (job.get("result") or {}).get("alerts") or []:
                 push.send(alert["title"], alert["body"], url=alert["url"], tag=alert["tag"])
             return
+        if job.get("kind") == "resolve_check":
+            found = (job.get("result") or {}).get("found") or []
+            if found:
+                one = f"«{found[0]['question'][:80]}»: parece que pasó «{found[0]['label']}»."
+                more = f" Y {len(found) - 1} más." if len(found) > 1 else ""
+                push.send(
+                    "Confirma qué pasó",
+                    f"{one}{more} Confírmalo con un toque."[:300],
+                    url="/predicciones",
+                    tag="forecasts-due",
+                )
+            return
         if job.get("kind") == "practice":
             # Corre sola cada hora: se cuentan los fallos seguidos y solo se avisa al 2.º.
             failures = 0
@@ -315,6 +328,20 @@ def create_app(
             lambda: timedelta(minutes=15),
             lambda: bool(service.watches.roots()),
             submit_watch,
+        )
+    )
+
+    def submit_resolve_check() -> None:
+        if runner.active("resolve_check") == 0 and service.resolve_due():
+            runner.submit("resolve_check", {})
+
+    scheduler.add(
+        PeriodicTask(
+            "resolve-check",
+            lambda: timedelta(hours=6),
+            lambda: True,
+            submit_resolve_check,
+            run_on_start=True,
         )
     )
 
@@ -911,6 +938,7 @@ def create_app(
             "milestones": "Avisos de hitos",
             "cleanup": "Limpieza",
             "watch": "Vigilancias",
+            "resolve-check": "Buscar resultados",
             "update-apply": "Instalar actualización",
         }
         for task, err in scheduler.errors().items():
@@ -1165,6 +1193,13 @@ def create_app(
             raise HTTPException(404, _message(e)) from e
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/ledger/{forecast_id}/proposal/reject", status_code=204)
+    def ledger_reject_proposal(forecast_id: str) -> None:
+        try:
+            service.reject_proposal(forecast_id)
+        except KeyError as e:
+            raise HTTPException(404, _message(e)) from e
 
     @app.delete("/api/ledger/open/{forecast_id}", status_code=204)
     def ledger_discard(forecast_id: str) -> None:

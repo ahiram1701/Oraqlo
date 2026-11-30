@@ -74,6 +74,7 @@ class JobRunner:
             "checkin": service.goal_checkin,
             "replan": service.goal_replan,
             "watch": service.watch_run,
+            "resolve_check": service.resolve_check,
         }
 
     # ── ciclo de vida ─────────────────────────────────────────────────────

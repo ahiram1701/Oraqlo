@@ -53,6 +53,29 @@ describe("Predicciones: resolver con deshacer", () => {
     expect(JSON.parse(String((calls[0][1] as RequestInit).body))).toEqual({ outcome: "sí" });
   });
 
+  it("una propuesta se confirma con un toque (y se puede deshacer) o se rechaza", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const proposal = { outcome: "sí", label: "sí", why: "Llovió 12 mm.", sources: ["https://www.aemet.es/x"], at: "2026-01-03T00:00:00Z" };
+    const { unmount } = renderRow({ ...forecast, proposal });
+    expect(screen.getByText("Llovió 12 mm.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "aemet.es" })).toHaveAttribute("rel", "noopener noreferrer");
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    expect(resolveCalls(fetchMock)).toHaveLength(0); // aún se puede deshacer
+    await act(async () => {
+      vi.advanceTimersByTime(UNDO_MS + 10);
+    });
+    expect(resolveCalls(fetchMock)).toHaveLength(1);
+    unmount();
+
+    renderRow({ ...forecast, proposal });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "No es así" }));
+    });
+    expect(fetchMock.mock.calls.map((c) => String((c as unknown[])[0])).some((u) => u.endsWith("/ledger/f1/proposal/reject"))).toBe(true);
+    expect(resolveCalls(fetchMock)).toHaveLength(1);
+  });
+
   it("deshacer cancela el envío", async () => {
     const fetchMock = vi.fn(async () => new Response("{}", { headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);

@@ -48,6 +48,7 @@ const OPTIONS: OptionsView = {
   watch_interval_hours: 24,
   watch_daily_budget: 5,
   watch_alert_points: 10,
+        propose_results: true,
   metaculus: false,
   metaculus_hint: null,
   web_search: true,

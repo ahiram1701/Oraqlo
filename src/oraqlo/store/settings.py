@@ -23,5 +23,9 @@ class SettingsStore:
                 (key, dumps(value)),
             )
 
+    def delete(self, key: str) -> None:
+        with self.db.tx() as conn:
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+
     def all(self) -> dict[str, Any]:
         return {r["key"]: loads(r["value"]) for r in self.db.query("SELECT * FROM settings")}

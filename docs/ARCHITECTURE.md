@@ -57,7 +57,7 @@ Celular / PC (PWA React)                           este PC Windows
 - **`agent.py`**: `OraqloAgent.cycle()`, el ciclo OODA. Redelibera ante "revisar", pasa a la siguiente candidata ante "descartar" y emite eventos de progreso.
 - **`goals.py` / `goaltrack.py`**: backcasting hacia un objetivo; seguimiento con hitos, check-ins y re-plan.
 - **`research.py`**: investigación web iterativa (consultas → reflexión → lectura a fondo → síntesis).
-- **`autopractice.py` / `polymarket.py`**: práctica de solo lectura contra mercados de predicción.
+- **`autopractice.py` / `polymarket.py`**: práctica de solo lectura contra mercados de predicción. Va a ciegas (`blind.py`: sin webs ni frases que citen mercados de predicción) y su margen se calcula por grupos de preguntas casi iguales (`memory/clusters.py`).
 - **`memory/calibration.py`**: Brier multiclase, log-loss, `CalibrationLedger`. Las etiquetas se normalizan al resolver.
 
 ### LLM (`llm/`)
@@ -86,6 +86,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 - **`JobRunner`**: cada flujo largo es un job persistido. Sus eventos llevan número de secuencia, así que el SSE se reanuda con `Last-Event-ID`. Los jobs interrumpidos por un reinicio se marcan como fallidos.
 - **`Scheduler`**: tareas periódicas cuya última ejecución se guarda en la base. Son la práctica, la vigilancia, los avisos de hitos, las actualizaciones y el backup diario.
 - **`watch.py`** (vigilancia): señales por previsión u objetivo guardadas en `settings` (`watch.<id>`). La tarea `vigilar` (un job) investiga lo nuevo con presupuesto diario y, si importa, vuelve a predecir encadenando versiones (o hace un check-in del objetivo). Avisa si salta una señal o si la probabilidad se ha movido lo bastante desde el último aviso. La versión nueva conserva los escenarios de la anterior, y los plazos cortos se miran a cada tercio. Al resolver una versión se resuelven todas.
+- **`resolver.py`** (resolución asistida): para las vencidas busca qué pasó y guarda una propuesta en `settings` (`resolution.<id>`). Nunca resuelve sola; sin una fuente salida de la búsqueda o un escenario existente no hay propuesta, y los objetivos no se buscan.
 - **`PushService`**: Web Push con VAPID, que limpia solo las suscripciones muertas.
 - **`KeepAwake`**: evita que Windows se suspenda mientras haya análisis en curso.
 
