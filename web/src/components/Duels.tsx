@@ -1,6 +1,7 @@
 // Práctica, pregunta a pregunta: quién se acercó más, Oraqlo o el mercado.
 import { useMemo } from "react";
-import { parseDate, pct, type Duel, type DuelSummary } from "../lib/api";
+import { parseDate, pct, type Duel, type DuelScore, type DuelSummary } from "../lib/api";
+import { fmtBrier } from "../lib/score";
 
 /** Cuándo se sabrá el resultado; si la fecha ya pasó, el mercado aún no lo ha resuelto. */
 export function closesNote(closesAt: string, now = new Date()): string {
@@ -34,6 +35,27 @@ export function decidedNote(s: DuelSummary | undefined): string | null {
   return n
     ? `${n} no cuenta${n > 1 ? "n" : ""}: cuando Oraqlo predijo, el mercado ya sabía el resultado (p. ej. un partido ya jugado).`
     : null;
+}
+
+/** ¿La diferencia con el mercado es de verdad o puede ser azar? */
+export function marginNote(s: DuelScore | undefined): string | null {
+  if (!s || s.diff_low == null || s.diff_high == null) return null;
+  const groups = s.clusters != null && s.clusters < s.resolved ? ` (${s.clusters} grupos de preguntas distintas)` : "";
+  if (s.diff_low <= 0 && s.diff_high >= 0)
+    return `Diferencia no concluyente${groups}: con estos datos puede ser azar.`;
+  return `${s.diff_high < 0 ? "Oraqlo" : "El mercado"} acierta más, y no parece azar${groups}.`;
+}
+
+/** Las que quizá no fueron a ciegas, y cómo queda el marcador sin ellas. */
+export function contaminatedNote(s: DuelSummary | undefined): string | null {
+  const n = s?.contaminated ?? 0;
+  if (!s || !n) return null;
+  const c = s.clean;
+  const score =
+    c && c.oraqlo_brier != null && c.market_brier != null
+      ? ` Sin ${n > 1 ? "ellas" : "ella"}, error (Brier): Oraqlo ${fmtBrier(c.oraqlo_brier)}, mercado ${fmtBrier(c.market_brier)}.`
+      : "";
+  return `${n} cita${n > 1 ? "n" : ""} un mercado de predicción: quizá no fue${n > 1 ? "ron" : ""} a ciegas.${score}`;
 }
 
 export function filterDuels(items: Duel[], filter: DuelFilter): Duel[] {
@@ -79,7 +101,10 @@ function DuelRow({ d }: { d: Duel }) {
     <li className="space-y-2 py-3">
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 text-sm">{d.question}</p>
-        <span className="shrink-0">{badge}</span>
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          {badge}
+          {d.contaminated && <Badge tone="warn">Quizá no a ciegas</Badge>}
+        </span>
       </div>
       <p className="text-xs text-muted">
         {d.status === "resuelto" ? (

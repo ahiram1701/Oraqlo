@@ -225,15 +225,14 @@ def choose(
     grid = range(len(GRID))
     totals = [sum(losses[g][j] for j in keep) for g in grid]
     anchor = math.log(GRID[target])
+    # Fijos en todas las vueltas: la validación cruzada llama a `best` una vez por caso.
+    penalty = [SHRINK * (math.log(a) - anchor) ** 2 for a in GRID]
+    distance = [abs(a - GRID[target]) for a in GRID]
 
     def best(total: list[float], k: int) -> int:
-        return min(
-            grid,
-            key=lambda g: (
-                total[g] / k + SHRINK * (math.log(GRID[g]) - anchor) ** 2 / k,
-                abs(GRID[g] - GRID[target]),
-            ),
-        )
+        scores = [t / k + p / k for t, p in zip(total, penalty, strict=True)]
+        low = min(scores)
+        return min((g for g in grid if scores[g] == low), key=distance.__getitem__)
 
     g = best(totals, m)
     if g == target:

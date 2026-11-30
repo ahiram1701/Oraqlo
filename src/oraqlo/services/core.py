@@ -1018,6 +1018,7 @@ class OraqloService:
 
     def practice(self, research: bool = True, emit: Emit = _noop) -> dict:
         from oraqlo.autopractice import PracticeEngine
+        from oraqlo.blind import BLIND_DOMAINS, redact
         from oraqlo.polymarket import PolymarketClient
 
         provider, r, members, weights, _source = self._team(
@@ -1027,8 +1028,8 @@ class OraqloService:
         researcher = None
         if research and web.is_available():
             rp, rr = self._role("investigador")
-            # Sin las páginas de Polymarket: traerían el precio y el duelo dejaría de ser a ciegas.
-            researcher = Researcher(web, rp, rr.model, exclude_domains=("polymarket.com",))
+            # Sin lo que digan los mercados de predicción: el duelo es a ciegas.
+            researcher = Researcher(web, rp, rr.model, exclude_domains=BLIND_DOMAINS, redact=redact)
         engine = PracticeEngine(
             PolymarketClient(),
             provider,

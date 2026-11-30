@@ -27,12 +27,12 @@ from oraqlo.forecaster.ensemble import MEMBER_SEP
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast, multiclass_brier
 from oraqlo.memory.recalibration import (
     GRID,
+    MIN_GROUP,
     MIN_RESOLVED,
     ONE,
     choose,
     counts_for_score,
     decided_markets,
-    fit,
     group_of,
     is_market,
     is_member,
@@ -89,12 +89,16 @@ def _loo_recalibration(
 
 def _loo_groups(pairs: list[tuple[dict[str, float], str]], groups: list[str]) -> list[float]:
     """Brier de cada caso con la recalibración por tipo aprendida sin él."""
+    briers, losses = tables(pairs)
     out = []
     for i, (outcomes, actual) in enumerate(pairs):
-        rest = pairs[:i] + pairs[i + 1 :]
-        recal = fit(rest, groups[:i] + groups[i + 1 :])
-        a = recal.factor(groups[i])
-        out.append(multiclass_brier(clamp(power(outcomes, a)), actual))
+        # Lo mismo que `fit` sin el caso i, pero sin rehacer las tablas en cada vuelta.
+        rest = [j for j in range(len(pairs)) if j != i]
+        g = choose(briers, losses, rest)
+        own = [j for j in rest if groups[j] == groups[i]]
+        if len(rest) >= MIN_RESOLVED and len(own) >= MIN_GROUP:
+            g = choose(briers, losses, own, target=g, min_n=MIN_GROUP)
+        out.append(multiclass_brier(clamp(power(outcomes, GRID[g])), actual))
     return out
 
 
