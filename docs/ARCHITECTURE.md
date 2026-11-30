@@ -57,7 +57,7 @@ Celular / PC (PWA React)                           este PC Windows
 - **`agent.py`**: `OraqloAgent.cycle()`, el ciclo OODA. Redelibera ante "revisar", pasa a la siguiente candidata ante "descartar" y emite eventos de progreso.
 - **`goals.py` / `goaltrack.py`**: backcasting hacia un objetivo; seguimiento con hitos, check-ins y re-plan.
 - **`research.py`**: investigación web iterativa (consultas → reflexión → lectura a fondo → síntesis).
-- **`autopractice.py` / `polymarket.py`**: práctica de solo lectura contra mercados de predicción. Va a ciegas (`blind.py`: sin webs ni frases que citen mercados de predicción) y su margen se calcula por grupos de preguntas casi iguales (`memory/clusters.py`).
+- **`autopractice.py` / `polymarket.py` / `manifold.py`**: práctica de solo lectura contra mercados de predicción. Cada pasada lleva una pregunta distinta de las de siempre, por turnos: Polymarket a 1-6 meses o Manifold (varias opciones); se apaga con `practice.diverse = false`. El marcador es con Polymarket y el de Manifold va aparte. Va a ciegas (`blind.py`: sin webs ni frases que citen mercados de predicción) y su margen se calcula por grupos de preguntas casi iguales (`memory/clusters.py`).
 - **`memory/calibration.py`**: Brier multiclase, log-loss, `CalibrationLedger`. Las etiquetas se normalizan al resolver.
 
 ### LLM (`llm/`)

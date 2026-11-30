@@ -90,8 +90,9 @@ export function overdueForUser(f: Forecast, now = Date.now()): boolean {
   return dueTime(f) <= now && forecastKind(f.source, f.question) !== "practica";
 }
 
-/** Qué le falta a Polymarket para resolver una de Práctica ya vencida. */
-export function marketStatusLabel(status: string | null | undefined): string {
+/** Qué le falta al mercado para resolver una de Práctica ya vencida. */
+export function marketStatusLabel(status: string | null | undefined, question = ""): string {
+  if (question.startsWith("[manifold:")) return "esperando a que Manifold la resuelva";
   if (status === "proposed") return "resultado propuesto, en revisión";
   if (status === "disputed") return "resultado impugnado: puede tardar días";
   if (status === "abierto") return "Polymarket aún la cotiza: sus reglas la resuelven después de esta fecha";
@@ -378,7 +379,7 @@ export function OpenForecast({ f }: { f: Forecast }) {
           <span aria-hidden>·</span>
           <span>se sabrá el {due?.toLocaleDateString("es", { day: "numeric", month: "short" }) ?? "—"}</span>
           {overdue && <Badge tone="warn">ya debería saberse</Badge>}
-          {pastDue && practice && <Badge>{marketStatusLabel(f.market_status)}</Badge>}
+          {pastDue && practice && <Badge>{marketStatusLabel(f.market_status, f.question)}</Badge>}
           {f.watch?.enabled && <Badge>{f.watch.versions > 1 ? `vigilada · ${f.watch.versions} versiones` : "vigilada"}</Badge>}
         </p>
       </button>

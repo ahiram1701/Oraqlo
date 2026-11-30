@@ -77,6 +77,8 @@ class PracticeSettings(BaseModel):
     auto: bool = False
     interval_min: float = 60.0
     markets: int = 2
+    # Una pregunta por pasada de medio plazo o de Manifold (varias opciones, otros temas).
+    diverse: bool = True
 
 
 class ForecastSettings(BaseModel):

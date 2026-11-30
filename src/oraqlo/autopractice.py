@@ -41,8 +41,10 @@ from oraqlo.forecaster.committee import (
     weights_note,
 )
 from oraqlo.forecaster.ensemble import MEMBER_SEP
+from oraqlo.forecaster.markets import MarketError
 from oraqlo.llm.base import LLMProvider
 from oraqlo.llm.jsonchat import JsonChatError, chat_json
+from oraqlo.manifold import ManifoldPractice
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast
 from oraqlo.memory.clusters import mean_interval, template_key
 from oraqlo.memory.recalibration import (
@@ -53,14 +55,17 @@ from oraqlo.memory.recalibration import (
     decided_markets,
     for_model,
     group_key,
+    is_market,
     is_member,
     market_id_of,
+    market_source,
+    platform_of,
     raw_of,
 )
 from oraqlo.polymarket import Market, PolymarketClient, PolymarketError
 from oraqlo.research import Researcher, ResearchError
 
-_TAG_RE = re.compile(r"^\[polymarket:(\d+)\]")
+_TAG_RE = re.compile(r"^\[(?:polymarket|manifold):[A-Za-z0-9_-]+\]")
 log = logging.getLogger(__name__)
 
 _FORECAST_PROMPT = (
@@ -100,12 +105,11 @@ class PracticeReport:
 
 
 def market_tag(market_id: str) -> str:
-    return f"[polymarket:{market_id}]"
+    return f"[{market_id}]" if ":" in market_id else f"[polymarket:{market_id}]"
 
 
 def extract_market_id(question: str) -> str | None:
-    match = _TAG_RE.match(question)
-    return match.group(1) if match else None
+    return market_id_of(question)
 
 
 def practice_source(ledger: CalibrationLedger, fallback: str) -> str:
@@ -115,7 +119,7 @@ def practice_source(ledger: CalibrationLedger, fallback: str) -> str:
     for f in [*ledger.open_forecasts, *(r.forecast for r in ledger.resolved_forecasts)]:
         if (
             extract_market_id(f.question)
-            and f.source != MARKET_SOURCE
+            and not is_market(f.source)
             and not is_member(f.source)
             and f.created_at
             and (latest is None or latest.created_at is None or f.created_at > latest.created_at)
@@ -288,6 +292,7 @@ class PracticeEngine:
         markets_per_run: int = 2,
         members: list[Member] | None = None,
         weights: dict[str, float] | None = None,
+        manifold: ManifoldPractice | None = None,
     ) -> None:
         self.market_client = market_client
         self.provider = provider
@@ -298,6 +303,8 @@ class PracticeEngine:
         # Quién predice: el comité (varios modelos) o el modelo del rol, una vez.
         self.members = members or build_members((provider, model), [], 1)
         self.weights = weights
+        # Con Manifold, una pregunta por pasada es «distinta» (ver _diverse).
+        self.manifold = manifold
         self.committee = len({m.model for m in self.members}) > 1
         # Con comité, la previsión combinada aprende su propia calibración.
         self.source_model = COMMITTEE_MODEL if self.committee else model
@@ -452,9 +459,48 @@ class PracticeEngine:
             distribution=distribution,
             horizon=self._horizon(market),
             assumptions=["precio del mercado en el momento de la predicción de Oraqlo"],
-            source=MARKET_SOURCE,
+            source=market_source(platform_of(market.id)),
             created_at=datetime.now(UTC),
         )
+
+    def _diverse(
+        self, known: set[str], n: int, recent: Mapping[str, int], progress: Callable[[str], None]
+    ) -> list[Market]:
+        """Una pregunta distinta de las de siempre (sí/no a pocos días): por turnos, de
+        Polymarket a medio plazo o de Manifold. Con una sola por pasada, una de cada dos."""
+        if self.manifold is None:
+            return []
+        turn = len(known) // max(1, n)
+        if n == 1:
+            if turn % 2 == 0:
+                return []
+            turn //= 2
+
+        def medium() -> list[Market]:
+            return self.market_client.list_open(
+                limit=PICK_POOL, min_days_to_close=31, max_days_to_close=183, exclude=known
+            )
+
+        def manifold() -> list[Market]:
+            assert self.manifold is not None
+            return self.manifold.list_open(exclude=known)
+
+        options = [("medio plazo", medium), ("Manifold", manifold)]
+        if turn % 2:
+            options.reverse()
+        for name, fetch in options:
+            try:
+                found = [m for m in fetch() if m.id not in known]
+            except (PolymarketError, MarketError) as e:
+                progress(f"preguntas de {name} no disponibles ({e})")
+                continue
+            # Las de varias opciones primero: en Polymarket casi no hay.
+            several = [m for m in found if len(m.outcomes) > 2]
+            picked = choose_markets(several or found, 1, recent)
+            if picked:
+                progress(f"una de {name}, para variar")
+                return picked
+        return []
 
     def predict_new(
         self,
@@ -474,14 +520,17 @@ class PracticeEngine:
             progress("comité: " + ", ".join(dict.fromkeys(m.model for m in self.members)))
 
         known = self._known_market_ids()
-        candidates = choose_markets(
+        recent = recent_templates(self.ledger)
+        candidates = self._diverse(known, n, recent, progress)
+        taken = known | {m.id for m in candidates}
+        candidates += choose_markets(
             [
                 m
-                for m in self.market_client.list_open(limit=PICK_POOL, exclude=known)
-                if m.id not in known  # por si el cliente no sabe excluir
+                for m in self.market_client.list_open(limit=PICK_POOL, exclude=taken)
+                if m.id not in taken  # por si el cliente no sabe excluir
             ],
-            n,
-            recent_templates(self.ledger),
+            n - len(candidates),
+            recent,
         )
         if not candidates:
             progress("sin mercados nuevos que predecir")
@@ -527,6 +576,19 @@ class PracticeEngine:
     ) -> dict[str, Market]:
         """Los mercados a revisar: por lotes (solo los cerrados, y de los vencidos aún
         abiertos su fase en UMA) o, si el cliente no sabe o el lote falla, uno a uno."""
+        other = [mid for mid in ids if platform_of(mid) != "polymarket"]
+        ids = [mid for mid in ids if platform_of(mid) == "polymarket"]
+        extra: dict[str, Market] = {}
+        if other and self.manifold is not None:
+            # Primero las que ya deberían saberse: se consultan de una en una, con tope.
+            extra = self.manifold.get_markets(sorted(other, key=lambda mid: mid not in due))
+        if not ids:
+            return extra
+        return extra | self._fetch_polymarket(ids, due, progress)
+
+    def _fetch_polymarket(
+        self, ids: list[str], due: set[str], progress: Callable[[str], None]
+    ) -> dict[str, Market]:
         batch = getattr(self.market_client, "get_markets", None)
         if batch is not None:
             try:
@@ -674,7 +736,7 @@ def duels(ledger: CalibrationLedger) -> dict:
     def add(f: Forecast, r: ResolvedForecast | None) -> None:
         mid = extract_market_id(f.question)
         if mid and not is_member(f.source):
-            side = "market" if f.source == MARKET_SOURCE else "oraqlo"
+            side = "market" if is_market(f.source) else "oraqlo"
             sides.setdefault(mid, {})[side] = (f, r)
 
     for f in ledger.open_forecasts:
@@ -693,6 +755,7 @@ def duels(ledger: CalibrationLedger) -> dict:
         label = _focus_label(fo, fm, actual)
         item = {
             "market_id": mid,
+            "platform": platform_of(mid),
             "question": strip_tag(fo.question),
             "label": label,
             "oraqlo_p": fo.distribution.outcomes.get(label, 0.0),
@@ -718,7 +781,10 @@ def duels(ledger: CalibrationLedger) -> dict:
     items.sort(key=lambda d: d["resolved_at"] or d["created_at"] or "", reverse=True)
     resolved = [d for d in items if d["status"] == "resuelto" and not d["already_decided"]]
 
+    # El marcador es con Polymarket (dinero de verdad); los demás, aparte.
+    every, resolved = resolved, [d for d in resolved if d["platform"] == "polymarket"]
     blind = [d for d in resolved if not d["contaminated"]]
+    others = sorted({d["platform"] for d in every} - {"polymarket"})
     return {
         "items": items,
         "summary": {
@@ -728,6 +794,7 @@ def duels(ledger: CalibrationLedger) -> dict:
             # Lo mismo sin las que citan un mercado de predicción.
             "contaminated": len(resolved) - len(blind),
             "clean": _duel_score(blind),
+            "platforms": {p: _duel_score([d for d in every if d["platform"] == p]) for p in others},
         },
     }
 
