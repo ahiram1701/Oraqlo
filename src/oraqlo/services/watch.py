@@ -25,12 +25,15 @@ from datetime import UTC, date, datetime, timedelta
 from oraqlo.forecaster.base import Forecast
 from oraqlo.llm.base import LLMProvider
 from oraqlo.llm.structured import JsonChatError, chat_json
+from oraqlo.memory.calibration import normalize_label
 from oraqlo.store.settings import SettingsStore
 
 INDEX_KEY = "watch.index"
 UPDATE_TAG = "Actualiza la previsión "  # supuesto que encadena una versión con la anterior
 MAX_FACTS = 60  # hechos ya vistos que se recuerdan por vigilancia
 MAX_SIGNALS = 5
+SHORT_HORIZON_CHECKS = 3  # un plazo corto se mira a cada tercio
+MIN_INTERVAL = timedelta(hours=1)
 
 
 def _key(root: str) -> str:
@@ -59,6 +62,16 @@ class Watch:
     last_check: str | None = None
     history: list[dict] = field(default_factory=list)  # {at, id, outcomes, why}
     facts: list[str] = field(default_factory=list)
+    # Lo que decía la previsión en el último aviso: se avisa por lo que se ha movido
+    # DESDE ENTONCES. None = aún no se ha avisado (se compara con la primera).
+    alerted: dict[str, float] | None = None
+
+    @property
+    def baseline(self) -> dict[str, float]:
+        """Con qué se compara para decidir si avisar."""
+        if self.alerted is not None:
+            return self.alerted
+        return dict(self.history[0]["outcomes"]) if self.history else {}
 
     @property
     def latest(self) -> str:
@@ -71,6 +84,9 @@ class Watch:
     def due(self, now: datetime, interval: timedelta) -> bool:
         if not self.enabled or now >= self.deadline:
             return False
+        # En un plazo corto, el intervalo normal vencería después que la pregunta.
+        share = timedelta(days=self.horizon_days) / SHORT_HORIZON_CHECKS
+        interval = min(interval, max(share, MIN_INTERVAL))
         if self.last_check is None:
             return now - datetime.fromisoformat(self.created_at) >= interval
         return now - datetime.fromisoformat(self.last_check) >= interval
@@ -93,6 +109,7 @@ class Watch:
             last_check=data.get("last_check"),
             history=list(data.get("history") or []),
             facts=[str(f) for f in data.get("facts") or []],
+            alerted=data.get("alerted"),
         )
 
     def view(self) -> dict:
@@ -257,9 +274,12 @@ def focus_question(watch: Watch) -> str:
 
 
 def moved(old: dict[str, float], new: dict[str, float]) -> float:
-    """Cuánto se movió la previsión: el mayor cambio de un escenario (0-1)."""
-    labels = set(old) | set(new)
-    return max((abs(new.get(k, 0.0) - old.get(k, 0.0)) for k in labels), default=0.0)
+    """Cuánto se movió la previsión: el mayor cambio de un escenario que esté en las dos
+    (0-1). Si cambiaron los escenarios, los que no coinciden no se pueden comparar: un
+    cambio de nombre no es que algo pasara del 80% al 0%."""
+    before = {normalize_label(k): v for k, v in old.items()}
+    after = {normalize_label(k): v for k, v in new.items()}
+    return max((abs(after[k] - before[k]) for k in before.keys() & after.keys()), default=0.0)
 
 
 def update_note(previous: Forecast | str) -> str:

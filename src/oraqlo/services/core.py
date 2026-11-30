@@ -29,6 +29,7 @@ from oraqlo.config import (
     load_config,
 )
 from oraqlo.drafter import draft_case
+from oraqlo.forecaster import numeric
 from oraqlo.forecaster.aggregate import clamp
 from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
 from oraqlo.forecaster.committee import (
@@ -439,7 +440,6 @@ class OraqloService:
     def watch_run(self, emit: Emit = _noop) -> dict:
         """Una pasada de vigilancia (la lanza el planificador como un trabajo más)."""
         checked, updated, alerts, errors = 0, [], [], []
-        threshold = float(self.options()["watch_alert_points"]) / 100.0
         for w in self.watch_due():
             checked += 1
             self._count_check()
@@ -454,7 +454,7 @@ class OraqloService:
             if change is None:
                 continue
             updated.append(change)
-            if change["moved"] >= threshold or change["triggered"]:
+            if change["alert"] is not None:
                 alerts.append(change["alert"])
         return {
             "kind": "watch",
@@ -517,7 +517,14 @@ class OraqloService:
         previous = next(f for f in ledger.open_forecasts if f.id == w.latest)
         days_left = max(1, int((w.deadline - datetime.now(UTC)).total_seconds() // 86400))
         oracle = self._oracle(emit)
-        forecast = oracle.forecast(self._state_from(brief), w.question, timedelta(days=days_left))
+        # Los mismos escenarios que la versión anterior: si no, no se pueden comparar.
+        forecast = oracle.forecast(
+            self._state_from(brief),
+            w.question,
+            timedelta(days=days_left),
+            labels=list(previous.distribution.outcomes),
+            bins=numeric.bins_of(previous),
+        )
         forecast.assumptions.append(watching.update_note(previous))
         forecast.assumptions.append(f"Qué cambió: {why}")
         provider, r = self._role("oraculo")
@@ -531,6 +538,9 @@ class OraqloService:
         w.history.append(
             {"at": datetime.now(UTC).isoformat(), "id": forecast.id, "outcomes": new, "why": why}
         )
+        notify = self._should_alert(watching.moved(w.baseline, new), triggered)
+        if notify:
+            w.alerted = dict(new)
         self.watches.save(w)
         delta = watching.moved(old, new)
         top = max(new, key=lambda k: new[k])
@@ -553,15 +563,25 @@ class OraqloService:
                 "body": f"{w.question[:80]} — {body}"[:300],
                 "url": "/predicciones",
                 "tag": f"watch-{w.root}",
-            },
+            }
+            if notify
+            else None,
         }
+
+    def _should_alert(self, since_alert: float, triggered: list[str]) -> bool:
+        """Se avisa si saltó una señal o si se movió bastante DESDE EL ÚLTIMO AVISO: ni
+        uno diario por cambios pequeños ni silencio ante una deriva lenta."""
+        threshold = float(self.options()["watch_alert_points"]) / 100.0
+        return bool(triggered) or since_alert >= threshold - 1e-9
 
     def _recheck_goal(self, w: watching.Watch, why: str, triggered: list[str]) -> dict | None:
         goal_id = w.goal_id or ""
         try:
-            before = self.store.goals.get(goal_id).current_p
+            goal = self.store.goals.get(goal_id)
         except KeyError:
             return None
+        before = goal.current_p
+        replan_before = bool(goal.checkins) and goal.checkins[-1].replan_recommended
         provider, r = self._role("oraculo")
         note = f"Vigilancia automática (no es del usuario): {why}"
         if triggered:
@@ -577,6 +597,15 @@ class OraqloService:
                 "why": why,
             }
         )
+        # Sin avisos previos se parte de lo de antes de esta revisión (la primera entrada
+        # de la historia lleva otras etiquetas) y se guarda, para ver también la deriva lenta.
+        if w.alerted is None:
+            w.alerted = {"se logra": before}
+        now_p = {"se logra": checkin.p_estimate}
+        new_replan = checkin.replan_recommended and not replan_before
+        notify = new_replan or self._should_alert(watching.moved(w.alerted, now_p), triggered)
+        if notify:
+            w.alerted = now_p
         self.watches.save(w)
         delta = abs(checkin.p_estimate - before)
         body = f"{why} P(objetivo): {before:.0%} → {checkin.p_estimate:.0%}."
@@ -588,7 +617,7 @@ class OraqloService:
             "id": goal_id,
             "before": {"se logra": before},
             "after": {"se logra": checkin.p_estimate},
-            "moved": 1.0 if checkin.replan_recommended else delta,
+            "moved": delta,
             "why": why,
             "triggered": triggered,
             "alert": {
@@ -596,7 +625,9 @@ class OraqloService:
                 "body": f"{w.question[:80]} — {body}"[:300],
                 "url": f"/objetivos/{goal_id}",
                 "tag": f"watch-{w.root}",
-            },
+            }
+            if notify
+            else None,
         }
 
     def research(
@@ -664,6 +695,9 @@ class OraqloService:
             brief = resume  # sin internet: al menos lo que contó el usuario
         if not ask_user or (clarify and clarify.get("skip")):
             return brief
+        if brief is not None and not brief.can_ask:
+            emit("log", {"msg": "Ya te pregunté bastante: sigo con lo que sé."})
+            return brief
         provider, r = self._role("investigador")
         try:
             questions = Researcher(OllamaWebClient(), provider, r.model).clarify(
@@ -678,6 +712,7 @@ class OraqloService:
         items = [q.to_dict() for q in questions]
         emit("questions", {"items": items})
         checkpoint = (brief or ResearchBrief(facts=[], queries=[])).to_dict()
+        checkpoint["ask_rounds"] += 1
         params = {"goal" if kind == "goal" else "question": question}
         raise NeedsInput(
             {
@@ -1156,8 +1191,6 @@ class OraqloService:
 
     def _outcome_for(self, forecast_id: str, outcome: str) -> str:
         """En una previsión numérica se puede resolver con el número que salió."""
-        from oraqlo.forecaster import numeric
-
         forecast = next((f for f in self.store.ledger.open_forecasts if f.id == forecast_id), None)
         if forecast is None or outcome in forecast.distribution.outcomes:
             return outcome
