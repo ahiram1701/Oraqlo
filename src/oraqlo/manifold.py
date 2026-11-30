@@ -20,6 +20,7 @@ from oraqlo.polymarket import DECIDED_PRICE, Market
 
 PREFIX = "manifold:"
 MAX_OPTIONS = 8
+MAX_DETAILS = 40  # detalles que se piden como mucho por tipo al buscar preguntas
 MAX_CHECKS = 60  # no hay consulta por lotes: como mucho estos por pasada
 
 
@@ -115,28 +116,33 @@ class ManifoldPractice:
         exclude: set[str] | frozenset[str] = frozenset(),
         max_days: int = 183,
         binaries: int = 6,
-        multiples: int = 12,
+        multiples: int = 4,
     ) -> list[Market]:
         """Mercados abiertos con gente detrás, de los más movidos (varias opciones y sí/no)."""
         now = datetime.now(UTC)
         out: list[Market] = []
         for kind, want in (("DEPENDENT_MULTIPLE_CHOICE", multiples), ("BINARY", binaries)):
-            taken = 0
+            usable = asked = 0
             for lite in self._search(kind, 100):
-                if taken >= want:
+                if usable >= want or asked >= MAX_DETAILS:
                     break
                 raw_id = str(lite.get("id") or "")
                 if not raw_id or PREFIX + raw_id in exclude:
                     continue
                 if int(lite.get("uniqueBettorCount") or 0) < MIN_MANIFOLD_BETTORS:
                     continue
+                close = lite.get("closeTime")
+                days = (close / 1000 - now.timestamp()) / 86400 if close else 0
+                if not 1 <= days <= max_days:
+                    continue
                 if kind == "BINARY" and not _usable(lite, _parse(lite), now, max_days):
                     continue  # sin pedir el detalle (las reglas) de los que no valen
-                taken += 1
+                asked += 1
                 data = self._full(raw_id)
                 market = _parse(data)
                 if market is not None and _usable(data, market, now, max_days):
                     out.append(market)
+                    usable += 1
         return out
 
     def get_markets(self, market_ids: list[str]) -> dict[str, Market]:

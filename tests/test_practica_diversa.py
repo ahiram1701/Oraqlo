@@ -299,3 +299,10 @@ def test_el_servicio_lo_activa_segun_la_configuracion(tmp_path, monkeypatch):
         with pytest.raises(Stop):
             service.practice(research=False)
     assert seen[0] is not None and seen[1] is None
+
+
+def test_las_que_no_valen_no_agotan_la_busqueda():
+    closed_set = [_multi(f"abierta{i}", addAnswersMode="ANYONE") for i in range(10)]
+    api = Api(multis=[*closed_set, _multi("lejos", closeTime=_ms(900)), _multi("buena")])
+    assert [m.id for m in ManifoldPractice(fetch=api).list_open()] == ["manifold:buena"]
+    assert not any(u.endswith("/lejos") for u in api.urls)  # por fecha, sin pedir el detalle
