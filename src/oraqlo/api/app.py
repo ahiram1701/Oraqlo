@@ -54,7 +54,7 @@ from oraqlo.services.notify import DesktopNotifier
 from oraqlo.services.notify import supported as notify_supported
 from oraqlo.services.push import PushService, job_notification, practice_alert
 from oraqlo.services.scheduler import PeriodicTask, Scheduler
-from oraqlo.services.serialize import goal_json, ledger_to_csv
+from oraqlo.services.serialize import forecast_json, goal_json, ledger_to_csv, resolved_json
 from oraqlo.services.userconfig import ConfigError, apply_changes, set_secret, toml_roles
 from oraqlo.store.db import dumps, loads
 from oraqlo.updater import UpdateError, Updater, is_managed, is_newer, refresh_launcher
@@ -1184,6 +1184,18 @@ def create_app(
                 "Content-Disposition": f'attachment; filename="oraqlo-predicciones-{stamp}.csv"'
             },
         )
+
+    @app.get("/api/ledger/{forecast_id}")
+    def ledger_detail(forecast_id: str) -> dict:
+        """Una predicción completa (con sus supuestos), abierta o resuelta."""
+        ledger = service.store.ledger
+        for f in ledger.open_forecasts:
+            if f.id == forecast_id:
+                return {**forecast_json(f), "status": "open"}
+        for r in ledger.resolved_forecasts:
+            if r.forecast.id == forecast_id:
+                return {**resolved_json(r), "status": "resolved"}
+        raise HTTPException(404, f"No hay una predicción con id {forecast_id}")
 
     @app.post("/api/ledger/{forecast_id}/resolve")
     def ledger_resolve(forecast_id: str, body: ResolveIn) -> dict:

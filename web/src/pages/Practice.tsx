@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { DuelsCard, contaminatedNote, decidedNote, duelHeadline, marginNote } from "../components/Duels";
 import { HowToRead } from "../components/HowToRead";
 import { JobTimeline } from "../components/JobView";
 import { ChipGroup, FilteredEmpty, countLabel } from "../components/listControls";
 import { Button, Card, ErrorNote, Notice, SectionTitle, Skeleton, StatusBadge, Toggle, cx, inputClass } from "../components/ui";
-import { api, fmtDate, type PracticeState } from "../lib/api";
+import { api, fmtDate, type PracticeDuels, type PracticeState } from "../lib/api";
 import { fmtBrier, fmtSkill, skillWords } from "../lib/score";
 import { useJob, useStoredJob } from "../lib/useJob";
 import { useStoredState } from "../lib/useStoredState";
@@ -15,7 +16,15 @@ export default function Practice() {
   const { data: s, error, isLoading, refetch } = useQuery({
     queryKey: ["practice"],
     queryFn: () => api.get<PracticeState>("/practice"),
-    refetchInterval: 30_000,
+    // A menudo solo mientras corre una pasada; si no, cada 2 min basta (al terminar un
+    // job ya se refresca solo, ver useJob).
+    refetchInterval: (q) => (q.state.data?.running ? 5_000 : 120_000),
+  });
+  // Los duelos pesan: se piden aparte y solo cambian cuando termina una pasada.
+  const duels = useQuery({
+    queryKey: ["practice", "duels"],
+    queryFn: () => api.get<PracticeDuels>("/practice/duels"),
+    staleTime: 5 * 60_000,
   });
   const [jobId, setJobId] = useStoredJob("practice");
   const [status, setStatus] = useStoredState<"todas" | "done" | "failed">("oraqlo.practice.status", "todas");
@@ -27,8 +36,17 @@ export default function Practice() {
   });
   const run = useMutation({
     mutationFn: () => api.post<{ job_id: string }>("/practice/run"),
-    onSuccess: (r) => setJobId(r.job_id),
+    onSuccess: (r) => {
+      setJobId(r.job_id);
+      // Ya está en marcha: que el botón no vuelva a habilitarse hasta el próximo sondeo.
+      qc.setQueryData<PracticeState>(["practice"], (old) => (old ? { ...old, running: true } : old));
+    },
   });
+  // Una pasada que lanzó el planificador también se ve en directo.
+  const runningId = s?.running ? s.recent.find((j) => j.status === "running")?.id : undefined;
+  useEffect(() => {
+    if (runningId && runningId !== jobId) setJobId(runningId);
+  }, [runningId, jobId, setJobId]);
 
   // Solo los duelos válidos: la misma población que Calibración con el tipo «Práctica».
   const summary = s?.duels?.summary;
@@ -143,7 +161,7 @@ export default function Practice() {
         )}
       </Card>
 
-      {s?.duels && <DuelsCard items={s.duels.items} />}
+      {duels.data && <DuelsCard items={duels.data.items} />}
 
       {s && s.recent.length > 0 && (
         <Card>

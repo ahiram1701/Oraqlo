@@ -135,4 +135,28 @@ describe("Predicciones: filtrar y quitar filtros", () => {
     fireEvent.click(within(tipo).getByRole("radio", { name: /Práctica/ }));
     expect(screen.getByText(/se resuelven solas/)).toBeInTheDocument();
   });
+
+  it("pinta las pendientes de 50 en 50 con «Ver más»", async () => {
+    const open = Array.from({ length: 120 }, (_, i) => forecast(`p${i}`, "llm:m:prevision", 1, 30 + i));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ open, resolved: [], overdue: 0 }), { headers: { "Content-Type": "application/json" } })),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <FeedbackProvider>
+            <Ledger />
+          </FeedbackProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("¿p0?")).toBeInTheDocument();
+    expect(screen.queryByText("¿p50?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver 50 más (70 sin mostrar)" }));
+    expect(screen.getByText("¿p99?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver 20 más (20 sin mostrar)" }));
+    expect(screen.getByText("¿p119?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Ver \d+ más/ })).not.toBeInTheDocument();
+  });
 });

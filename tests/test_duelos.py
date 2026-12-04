@@ -66,12 +66,15 @@ def test_mercado_con_nombres_compara_el_favorito_del_mercado():
     assert item["label"] == "Ana" and item["oraqlo_p"] == 0.4
 
 
-def test_la_api_de_practica_incluye_los_duelos(env):
+def test_la_api_de_practica_da_el_marcador_y_los_duelos_aparte(env):
     client, service, *_ = env
     _pair(service.store.ledger, "1", {"Yes": 0.9, "No": 0.1}, {"Yes": 0.6, "No": 0.4}, winner="Yes")
     body = client.get("/api/practice").json()
     assert body["duels"]["summary"]["won"] == 1
-    assert body["duels"]["items"][0]["question"] == "¿Pregunta 1?"
+    assert "items" not in body["duels"]  # la respuesta que se sondea no lleva la lista
+    duels = client.get("/api/practice/duels").json()
+    assert duels["items"][0]["question"] == "¿Pregunta 1?"
+    assert duels["summary"] == body["duels"]["summary"]
 
 
 def test_calibracion_y_practica_cuentan_lo_mismo(env):

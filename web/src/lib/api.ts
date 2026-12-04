@@ -10,7 +10,8 @@ export interface Forecast {
   point: number | null;
   interval: [number, number] | null;
   horizon_days: number;
-  assumptions: string[];
+  /** No viene en la lista de /api/ledger (sí en el detalle y al preguntar). */
+  assumptions?: string[];
   created_at: string | null;
   /** Pregunta de cantidad: escenarios por intervalos; se resuelve escribiendo el número. */
   numeric?: { unit: string; bins: Record<string, [number | null, number | null]> } | null;
@@ -247,7 +248,13 @@ export interface PracticeState {
   research?: boolean;
   advice: string | null;
   recent: Job[];
-  duels?: { items: Duel[]; summary: DuelSummary };
+  /** El marcador; los duelos uno a uno, en /practice/duels (`PracticeDuels`). */
+  duels?: { summary: DuelSummary } | null;
+}
+
+export interface PracticeDuels {
+  items: Duel[];
+  summary: DuelSummary;
 }
 
 /** Oraqlo frente al mercado en una pregunta de Práctica. */

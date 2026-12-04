@@ -727,3 +727,26 @@ def test_practica_sin_conexion_no_falla_y_registro_muestra_fase(env, monkeypatch
     service.store.settings.set(PRACTICE_STATUS_KEY, {"42": "disputed"})
     item = next(f for f in client.get("/api/ledger").json()["open"] if f["id"] == "p1")
     assert item["market_status"] == "disputed"
+
+
+def test_la_lista_va_sin_supuestos_y_el_detalle_los_tiene(env):
+    client, service, *_ = env
+    from oraqlo.forecaster.base import Distribution, Forecast
+
+    service.store.ledger.record(
+        Forecast(
+            id="f1",
+            question="¿Sube?",
+            distribution=Distribution(outcomes={"sí": 0.6, "no": 0.4}),
+            horizon=timedelta(days=5),
+            assumptions=["Un supuesto largo"],
+            source="llm:m:prevision",
+            created_at=datetime.now(UTC),
+        )
+    )
+    row = client.get("/api/ledger").json()["open"][0]
+    assert row["id"] == "f1" and "assumptions" not in row
+    detail = client.get("/api/ledger/f1").json()
+    assert detail["assumptions"] == ["Un supuesto largo"] and detail["status"] == "open"
+    assert client.get("/api/ledger/nada").status_code == 404
+    assert client.get("/api/ledger/overdue").json() == {"count": 0}  # no la tapa el detalle
