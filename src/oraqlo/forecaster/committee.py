@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import re
+import zlib
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -127,6 +128,23 @@ def build_members(
     return [
         Member(models[i % len(models)][0], models[i % len(models)][1], LENSES[i % len(LENSES)])
         for i in range(n)
+    ]
+
+
+def rotated(members: list[Member], key: str) -> list[Member]:
+    """Los mismos miembros con sus enfoques repartidos de otra forma según la pregunta.
+
+    Con un enfoque fijo por modelo, su peso y su banquillo medían «modelo + enfoque»: un
+    buen modelo con un enfoque flojo parecía flojo para siempre. Aquí se reparten los
+    MISMOS enfoques (ninguno se pierde, tampoco la visión externa) girando quién lleva
+    cada uno; para la misma pregunta, siempre igual."""
+    if len({m.model for m in members}) < 2:
+        return list(members)
+    lenses = [m.lens for m in members]
+    shift = zlib.crc32(key.encode("utf-8")) % len(lenses)
+    return [
+        Member(m.provider, m.model, lenses[(i + shift) % len(lenses)])
+        for i, m in enumerate(members)
     ]
 
 

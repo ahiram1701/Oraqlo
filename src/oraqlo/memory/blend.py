@@ -20,6 +20,7 @@ from oraqlo.blind import contaminated
 from oraqlo.forecaster.aggregate import mix
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast, multiclass_brier
 from oraqlo.memory.clusters import template_key
+from oraqlo.memory.correction import Correction, fit_correction
 from oraqlo.memory.recalibration import (
     counts_for_score,
     decided_markets,
@@ -102,6 +103,11 @@ def market_share(ledger: CalibrationLedger, platform: str) -> float:
     """La cuota de un mercado al predecir de verdad."""
     prior = PRIOR_SHARE if platform == "polymarket" else NEW_SHARE
     return learn_share(practice_duels(ledger, platform), prior)
+
+
+def mix_correction(ledger: CalibrationLedger, platform: str, share: float) -> Correction:
+    """La corrección de la mezcla con esa plataforma y esa cuota (ver memory.correction)."""
+    return fit_correction([d for d in practice_duels(ledger, platform) if d.clean], share)
 
 
 def temporal(duels: list[Duel]) -> list[tuple[Duel, dict[str, float]]]:

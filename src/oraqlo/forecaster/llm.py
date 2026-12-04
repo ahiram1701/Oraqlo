@@ -38,6 +38,7 @@ from oraqlo.forecaster.committee import (
     Member,
     build_members,
     combine,
+    rotated,
     run_members,
     weights_note,
 )
@@ -47,6 +48,7 @@ from oraqlo.world_model import WorldState
 
 if TYPE_CHECKING:
     from oraqlo.forecaster.markets import MarketFinder
+    from oraqlo.memory.correction import Correction
     from oraqlo.memory.recalibration import Recalibration
 
 _SYSTEM_PROMPT = (
@@ -191,6 +193,7 @@ class LLMForecaster(Forecaster):
         reference: Callable[[str], str] | None = None,
         weigh: Callable[[list[str]], dict[str, float]] | None = None,
         market_share: Callable[[str], float] | None = None,
+        mix_correction: Callable[[str, float], Correction | None] | None = None,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -215,6 +218,9 @@ class LLMForecaster(Forecaster):
         # Cuánto pesa el mercado (por plataforma) frente a todos los modelos juntos. Sin
         # esto entra como una voz más.
         self.market_share = market_share
+        # La corrección que el historial de la Práctica enseña para la mezcla con el
+        # mercado (por plataforma y cuota). Ver memory.correction.
+        self.mix_correction = mix_correction
         # Lo que dijo cada voz en la última previsión (para registrarlo aparte).
         self.last_members: dict[str, dict[str, float]] = {}
         # Detalle de las voces extra de la última previsión (mercado, partes).
@@ -340,8 +346,9 @@ class LLMForecaster(Forecaster):
                 reference = ""
         self.last_extras = {}
 
-        total = len(self.members)
-        lead, rest = self.members[0], self.members[1:]
+        members = rotated(self.members, question)
+        total = len(members)
+        lead, rest = members[0], members[1:]
         if total > 1:
             self.on_progress(f"Estimación 1 de {total}")
         # El primero elige los escenarios (si no vienen fijados); los demás, sobre ellos.
@@ -399,7 +406,8 @@ class LLMForecaster(Forecaster):
             # En dos pasos: los modelos (y las partes) entre sí, y luego con el mercado.
             market_voice = str(self.last_extras["market"]["voice"])
             market = dict(self.last_extras["market"]["outcomes"])
-            share = self.market_share(str(self.last_extras["market"]["platform"]))
+            platform = str(self.last_extras["market"]["platform"])
+            share = self.market_share(platform)
             rest_extra = [(v, d) for v, d in extra if v != market_voice]
             models, per_model = combine([*draws, *rest_extra], weights or None)
             outcomes = mix(models, market, share)
@@ -441,10 +449,17 @@ class LLMForecaster(Forecaster):
             from oraqlo.memory.recalibration import group_key
             from oraqlo.memory.scorecard import forecast_kind
 
-            group = group_key(forecast_kind(self.source, question), len(labels), horizon.days)
+            # El plazo en días con decimales, como al aprender (recalibration.group_of).
+            days = horizon.total_seconds() / 86400
+            group = group_key(forecast_kind(self.source, question), len(labels), days)
             if self.recalibration.active_for(group):
                 outcomes = clamp(self.recalibration.apply(outcomes, group))
                 notes.append(self.recalibration.note(group))
+        if share is not None and self.mix_correction is not None and len(outcomes) == 2:
+            correction = self.mix_correction(platform, share)
+            if correction is not None and correction.active:
+                outcomes = clamp(correction.apply(outcomes))
+                notes.append(correction.note())
         if bins is not None:
             notes.append(numeric.note(*bins))
 
