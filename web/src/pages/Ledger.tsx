@@ -44,7 +44,21 @@ function brierWords(b: number, k = 2) {
  */
 const pendingResolutions = new Map<string, { outcome: string; timer: ReturnType<typeof setTimeout> }>();
 export const UNDO_MS = 5000;
-const RESOLUTION_FAILED = "oraqlo:resolution-failed";
+/** Filas abiertas que hay que desmarcar si su envío falla (una entrada por fila montada:
+ * con cientos de filas, un listener de `window` por cada una se notaba). */
+const resolutionFailed = new Map<string, () => void>();
+/** Cuántas filas se pintan de golpe (luego «Ver más»): con más de mil, la lista se atascaba. */
+export const PAGE = 50;
+
+/** La hora, que avanza sola: lo que «ya debería saberse» cambia sin recargar. */
+function useNow(every = 60_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(id);
+  }, [every]);
+  return now;
+}
 
 function postResolution(id: string, outcome: string, keepalive = false) {
   return fetch(`/api/ledger/${id}/resolve`, {
@@ -85,9 +99,24 @@ export function dueTime(f: Forecast): number {
   return f.created_at ? parseDate(f.created_at).getTime() + f.horizon_days * 864e5 : Number.MAX_SAFE_INTEGER;
 }
 
-/** Ya debería saberse y le toca al usuario marcarla (la Práctica la resuelve Polymarket). */
-export function overdueForUser(f: Forecast, now = Date.now()): boolean {
-  return dueTime(f) <= now && forecastKind(f.source, f.question) !== "practica";
+/** Ya pasó su fecha pero es de Práctica: no la marca el usuario, espera a que cierre el mercado. */
+export function awaitingMarket(f: Forecast, now = Date.now()): boolean {
+  return dueTime(f) <= now && forecastKind(f.source, f.question) === "practica";
+}
+
+/** El texto de «Pendientes»: separa lo que toca marcar de lo que espera al mercado. */
+export function pendingNote(mine: number, market: number): string {
+  if (!mine && !market) return "Toca una cuando sepas qué pasó.";
+  const parts = [
+    mine
+      ? `${mine} ya ${mine === 1 ? "debería" : "deberían"} saberse: toca una y marca qué pasó, así Oraqlo aprende.`
+      : "No te toca marcar ninguna.",
+  ];
+  if (market)
+    parts.push(
+      `${market} de Práctica ${market === 1 ? "espera" : "esperan"} a que cierre el mercado: se ${market === 1 ? "resuelve sola" : "resuelven solas"}.`,
+    );
+  return parts.join(" ");
 }
 
 /** Qué le falta al mercado para resolver una de Práctica ya vencida. */
@@ -158,7 +187,7 @@ function sortedOutcomes(outcomes: Record<string, number>) {
 }
 
 export default function Ledger() {
-  const { data, error, isLoading } = useQuery({
+  const { data, error, isLoading, refetch } = useQuery({
     queryKey: ["ledger"],
     queryFn: () => api.get<{ open: Forecast[]; resolved: ResolvedForecast[]; overdue?: number }>("/ledger"),
   });
@@ -173,12 +202,16 @@ export default function Ledger() {
   const allOpen = data?.open ?? [];
   const allResolved = data?.resolved ?? [];
   const total = allOpen.length + allResolved.length;
-  const now = Date.now();
+  const now = useNow();
+  const [openLimit, setOpenLimit] = useState(PAGE);
+  const [resolvedLimit, setResolvedLimit] = useState(PAGE);
   const kindOk = (f: Forecast) => kindMatches(kind, forecastKind(f.source, f.question));
+  const waiting = allOpen.filter((f) => awaitingMarket(f, now)).length;
 
   const open = useMemo(() => {
     const filtered = allOpen.filter((f) => {
-      const overdue = overdueForUser(f, now);
+      // «Ya deberían saberse» = ya pasó su fecha; con «Tuyas» eso deja fuera la Práctica.
+      const overdue = dueTime(f) <= now;
       return (
         kindOk(f) &&
         includesText(f.question, query) &&
@@ -186,7 +219,10 @@ export default function Ledger() {
       );
     });
     return sortOpen(filtered, openSort);
-  }, [data, query, kind, state, openSort]);
+  }, [data, query, kind, state, openSort, now]);
+  // Otro filtro u otro orden: se vuelve a la primera página.
+  useEffect(() => setOpenLimit(PAGE), [query, kind, state, openSort]);
+  useEffect(() => setResolvedLimit(PAGE), [query, kind, accuracy, resolvedSort]);
   const resolved = useMemo(
     () =>
       sortResolved(
@@ -226,7 +262,7 @@ export default function Ledger() {
 
   return (
     <div className="space-y-4">
-      <ErrorNote error={error} />
+      <ErrorNote error={error} onRetry={() => void refetch()} />
       {total > 0 && (
         <div className="space-y-2">
           <SearchInput value={query} onChange={setQuery} label="Buscar predicciones" />
@@ -241,9 +277,22 @@ export default function Ledger() {
       <Card>
         <SectionTitle aside={<Badge>{countLabel(open.length, allOpen.length)}</Badge>}>Pendientes</SectionTitle>
         <p className="-mt-1 mb-3 text-xs text-muted">
-          {data?.overdue
-            ? `${data.overdue} ya deberían saberse. Toca una y marca qué pasó: así Oraqlo aprende.`
-            : "Toca una cuando sepas qué pasó."}
+          {pendingNote(data?.overdue ?? 0, waiting)}
+          {waiting > 0 && !(kind === "practica" && state === "vencidas") && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="text-accent underline"
+                onClick={() => {
+                  setKind("practica");
+                  setState("vencidas");
+                }}
+              >
+                Verlas
+              </button>
+            </>
+          )}
         </p>
         {allOpen.length > 1 && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -272,10 +321,11 @@ export default function Ledger() {
         )}
         {allOpen.length > 0 && open.length === 0 && <FilteredEmpty onClear={clearOpen} />}
         <div className="space-y-3">
-          {open.map((f) => (
+          {open.slice(0, openLimit).map((f) => (
             <OpenForecast key={f.id} f={f} />
           ))}
         </div>
+        <MoreButton shown={openLimit} total={open.length} onMore={() => setOpenLimit(openLimit + PAGE)} />
       </Card>
       <Card>
         <SectionTitle aside={<Badge>{countLabel(resolved.length, allResolved.length)}</Badge>}>Resueltas</SectionTitle>
@@ -296,6 +346,7 @@ export default function Ledger() {
             <SortSelect options={RESOLVED_SORTS} value={resolvedSort} onChange={setResolvedSort} />
           </div>
         )}
+        {isLoading && <Skeleton className="h-16" />}
         {data && allResolved.length === 0 && (
           <Empty>
             Cuando marques cómo acabó una predicción, aparecerá aquí con su puntuación (Brier: 0 es perfecto; menos es mejor). Así
@@ -304,12 +355,22 @@ export default function Ledger() {
         )}
         {allResolved.length > 0 && resolved.length === 0 && <FilteredEmpty onClear={clearResolved} />}
         <ul className="divide-y divide-line">
-          {resolved.map((r) => (
+          {resolved.slice(0, resolvedLimit).map((r) => (
             <ResolvedRow key={r.id} r={r} />
           ))}
         </ul>
+        <MoreButton shown={resolvedLimit} total={resolved.length} onMore={() => setResolvedLimit(resolvedLimit + PAGE)} />
       </Card>
     </div>
+  );
+}
+
+function MoreButton({ shown, total, onMore }: { shown: number; total: number; onMore: () => void }) {
+  if (total <= shown) return null;
+  return (
+    <Button variant="secondary" className="mt-3 w-full" onClick={onMore}>
+      Ver {Math.min(PAGE, total - shown)} más ({total - shown} sin mostrar)
+    </Button>
   );
 }
 
@@ -327,9 +388,10 @@ export function OpenForecast({ f }: { f: Forecast }) {
   };
   const discard = useMutation({ mutationFn: () => api.del(`/ledger/open/${f.id}`), onSuccess: refresh });
   useEffect(() => {
-    const onFail = (e: Event) => (e as CustomEvent<string>).detail === f.id && setPendingOutcome(null);
-    window.addEventListener(RESOLUTION_FAILED, onFail);
-    return () => window.removeEventListener(RESOLUTION_FAILED, onFail);
+    resolutionFailed.set(f.id, () => setPendingOutcome(null));
+    return () => {
+      resolutionFailed.delete(f.id);
+    };
   }, [f.id]);
 
   /** Resolver afecta a la calibración: 5 s para deshacer antes de enviarlo. */
@@ -341,7 +403,7 @@ export function OpenForecast({ f }: { f: Forecast }) {
         .post(`/ledger/${f.id}/resolve`, { outcome })
         .then(refresh)
         .catch((e: unknown) => {
-          window.dispatchEvent(new CustomEvent(RESOLUTION_FAILED, { detail: f.id }));
+          resolutionFailed.get(f.id)?.();
           refresh();
           toast(`No se pudo guardar «${outcome}»: ${e instanceof Error ? e.message : "error"}`);
         });
@@ -394,31 +456,35 @@ export function OpenForecast({ f }: { f: Forecast }) {
               </Button>
             ))}
           </div>
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (other.trim()) choose(other.trim());
-            }}
-          >
-            <input
-              className={inputClass}
-              placeholder={
-                f.numeric
-                  ? `O escribe la cifra que salió${f.numeric.unit ? ` (${f.numeric.unit})` : ""}…`
-                  : outcomes.length
-                    ? "Otro resultado…"
-                    : "Escribe el valor que salió…"
-              }
-              aria-label={f.numeric ? "Cifra que salió" : outcomes.length ? "Otro resultado" : "Valor que salió"}
-              inputMode={f.numeric || !outcomes.length ? "decimal" : undefined}
-              value={other}
-              onChange={(e) => setOther(e.target.value)}
-            />
-            <Button type="submit" variant="secondary" disabled={!other.trim()}>
-              Marcar
-            </Button>
-          </form>
+          {!outcomes.length && !f.numeric ? (
+            <p className="text-xs text-muted">Es un intervalo sin escenarios: no se puede puntuar. Descártala.</p>
+          ) : (
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (other.trim()) choose(other.trim());
+              }}
+            >
+              <input
+                className={inputClass}
+                placeholder={
+                  f.numeric
+                    ? `O escribe la cifra que salió${f.numeric.unit ? ` (${f.numeric.unit})` : ""}…`
+                    : outcomes.length
+                      ? "Otro resultado…"
+                      : "Escribe el valor que salió…"
+                }
+                aria-label={f.numeric ? "Cifra que salió" : outcomes.length ? "Otro resultado" : "Valor que salió"}
+                inputMode={f.numeric || !outcomes.length ? "decimal" : undefined}
+                value={other}
+                onChange={(e) => setOther(e.target.value)}
+              />
+              <Button type="submit" variant="secondary" disabled={!other.trim()}>
+                Marcar
+              </Button>
+            </form>
+          )}
           <Button
             variant="ghost"
             className="px-0 text-xs"

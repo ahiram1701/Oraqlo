@@ -1137,10 +1137,13 @@ class OraqloService:
 
     # ── operaciones rápidas (síncronas) ──────────────────────────────────
 
-    def overdue_forecasts(self, now: datetime | None = None) -> list[Forecast]:
-        """Abiertas que ya deberían saberse y que tiene que resolver el usuario."""
+    def overdue_forecasts(
+        self, now: datetime | None = None, old: set[str] | None = None
+    ) -> list[Forecast]:
+        """Abiertas que ya deberían saberse y que tiene que resolver el usuario.
+        `old`: las versiones superadas, si ya se tienen (ahorra leer las vigilancias)."""
         now = now or datetime.now(UTC)
-        old = self.watches.superseded()
+        old = self.watches.superseded() if old is None else old
         return [
             f
             for f in self.store.ledger.open_forecasts
@@ -1218,12 +1221,13 @@ class OraqloService:
 
     def ledger_view(self) -> dict:
         ledger = self.store.ledger
-        overdue = {f.id for f in self.overdue_forecasts()}
-        # Las que ya deberían saberse, primero (orden estable para el resto). Lo que dijo
-        # cada modelo del comité no es una predicción más: no sale en la lista.
+        # Las vigilancias se leen una vez (cada una es una consulta a la BD).
         watches = self.watches.all()
         by_latest = {w.latest: w for w in watches if w.kind == "forecast"}
         old = {fid for w in watches for fid in w.chain[:-1]}
+        # Las que ya deberían saberse, primero (orden estable para el resto). Lo que dijo
+        # cada modelo del comité no es una predicción más: no sale en la lista.
+        overdue = {f.id for f in self.overdue_forecasts(old=old)}
         open_forecasts = sorted(
             (
                 f
@@ -1251,13 +1255,20 @@ class OraqloService:
             item["market_status"] = market_status.get(mid) if mid else None
             return item
 
+        def lite(item: dict) -> dict:
+            # La lista no enseña los supuestos (eran ~3/4 de la respuesta, que va al móvil
+            # entera): están en GET /api/ledger/{id} y en el CSV.
+            item.pop("assumptions", None)
+            return item
+
         return {
             "overdue": len(overdue),
             "open": [
-                with_proposal(with_market(with_watch(forecast_json(f)))) for f in open_forecasts
+                lite(with_proposal(with_market(with_watch(forecast_json(f)))))
+                for f in open_forecasts
             ],
             "resolved": [
-                with_watch(resolved_json(r))
+                lite(with_watch(resolved_json(r)))
                 for r in reversed(ledger.resolved_forecasts)
                 if not recalibration.is_member(r.forecast.source) and r.forecast.id not in old
             ],

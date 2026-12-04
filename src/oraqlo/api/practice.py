@@ -83,13 +83,19 @@ def practice_router(service: OraqloService, runner: JobRunner, scheduler: Schedu
             "research": OllamaWebClient().is_available(),
             "advice": advice,
             "recent": runner.list(limit=20, kind="practice"),
-            # Pregunta a pregunta: quién se acercó más, Oraqlo o el mercado.
-            "duels": duel_list,
+            # El marcador. Los duelos pregunta a pregunta van aparte (/api/practice/duels):
+            # esta respuesta se consulta a menudo y con ellos pesaba cientos de KB.
+            "duels": {"summary": duel_list["summary"]} if duel_list else None,
         }
 
     @router.get("/api/practice")
     def practice_get() -> dict:
         return practice_state()
+
+    @router.get("/api/practice/duels")
+    def practice_duels_get() -> dict:
+        """Pregunta a pregunta: quién se acercó más, Oraqlo o el mercado."""
+        return practice_scores()[1]
 
     @router.put("/api/practice")
     def practice_put(body: PracticeIn) -> dict:

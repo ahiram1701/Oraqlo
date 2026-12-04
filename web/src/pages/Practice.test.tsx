@@ -16,7 +16,6 @@ const state: PracticeState = {
   advice: "Sobreconfías: reparte más la probabilidad.",
   recent: [],
   duels: {
-    items: [],
     summary: {
       resolved: 4,
       open: 1,
@@ -35,7 +34,11 @@ const state: PracticeState = {
 function renderPractice(data: PracticeState) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } })),
+    vi.fn(async (url: string) => {
+      // Los duelos uno a uno van en su propia ruta.
+      const body = String(url).includes("/practice/duels") ? { items: [], summary: data.duels?.summary } : data;
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    }),
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

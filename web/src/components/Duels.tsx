@@ -1,5 +1,5 @@
 // Práctica, pregunta a pregunta: quién se acercó más, Oraqlo o el mercado.
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { parseDate, pct, type Duel, type DuelScore, type DuelSummary } from "../lib/api";
 import { fmtBrier } from "../lib/score";
 
@@ -11,7 +11,10 @@ export function closesNote(closesAt: string, now = new Date()): string {
 }
 import { useStoredState } from "../lib/useStoredState";
 import { ChipGroup, FilteredEmpty, SortSelect, countLabel, type Option } from "./listControls";
-import { Badge, Card, Empty, SectionTitle, cx } from "./ui";
+import { Badge, Button, Card, Empty, SectionTitle, cx } from "./ui";
+
+/** Duelos que se pintan de golpe (luego «Ver más»). */
+const PAGE = 50;
 
 type DuelFilter = "todos" | "ganados" | "perdidos" | "abiertos";
 type DuelSort = "recientes" | "diferencia" | "cierre";
@@ -132,6 +135,8 @@ export function DuelsCard({ items }: { items: Duel[] }) {
   const [sort, setSort] = useStoredState<DuelSort>("oraqlo.practice.duelSort", "recientes");
   const shown = useMemo(() => sortDuels(filterDuels(items, filter), sort), [items, filter, sort]);
   const count = (f: DuelFilter) => filterDuels(items, f).length;
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [filter, sort]);
   return (
     <Card>
       <SectionTitle aside={<span className="text-xs text-muted">{countLabel(shown.length, items.length)}</span>}>
@@ -157,10 +162,15 @@ export function DuelsCard({ items }: { items: Duel[] }) {
           </div>
           {shown.length === 0 && <FilteredEmpty onClear={() => setFilter("todos")} />}
           <ul className="divide-y divide-line">
-            {shown.map((d) => (
+            {shown.slice(0, limit).map((d) => (
               <DuelRow key={d.market_id} d={d} />
             ))}
           </ul>
+          {shown.length > limit && (
+            <Button variant="secondary" className="mt-3 w-full" onClick={() => setLimit(limit + PAGE)}>
+              Ver {Math.min(PAGE, shown.length - limit)} más ({shown.length - limit} sin mostrar)
+            </Button>
+          )}
         </>
       )}
     </Card>

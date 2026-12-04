@@ -13,6 +13,8 @@ export default function UpdateBanner() {
     queryKey: ["health"],
     queryFn: () => api.get<Health>("/health"),
     refetchInterval: CHECK_MS,
+    // Sin esto, cada vez que se vuelve a la app (staleTime global de 10 s) se pedía otra vez.
+    staleTime: CHECK_MS,
     enabled: mine != null,
   });
   const served = health.data?.version;

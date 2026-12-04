@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { FeedbackProvider } from "../components/ui";
 import type { Forecast } from "../lib/api";
-import { OpenForecast, UNDO_MS, marketStatusLabel, overdueForUser } from "./Ledger";
+import { OpenForecast, UNDO_MS, awaitingMarket, marketStatusLabel, pendingNote } from "./Ledger";
 
 const forecast = {
   id: "f1",
@@ -105,11 +105,21 @@ describe("Predicciones de Práctica vencidas", () => {
     expect(screen.getByText("resultado propuesto, en revisión")).toBeTruthy();
   });
 
-  it("el filtro «ya deberían saberse» solo cuenta las del usuario", () => {
-    expect(overdueForUser(forecast)).toBe(true);
-    expect(overdueForUser(practice)).toBe(false);
+  it("las de Práctica vencidas esperan al mercado; las del usuario no", () => {
+    expect(awaitingMarket(practice)).toBe(true);
+    expect(awaitingMarket(forecast)).toBe(false);
     expect(marketStatusLabel(undefined)).toMatch(/esperando/);
     expect(marketStatusLabel("disputed")).toMatch(/impugnado/);
     expect(marketStatusLabel("abierto")).toMatch(/aún la cotiza/);
+  });
+
+  it("el contador separa lo que toca marcar de lo que espera al mercado", () => {
+    expect(pendingNote(2, 36)).toBe(
+      "2 ya deberían saberse: toca una y marca qué pasó, así Oraqlo aprende. " +
+        "36 de Práctica esperan a que cierre el mercado: se resuelven solas.",
+    );
+    expect(pendingNote(0, 1)).toBe("No te toca marcar ninguna. 1 de Práctica espera a que cierre el mercado: se resuelve sola.");
+    expect(pendingNote(1, 0)).toMatch(/^1 ya debería saberse:/);
+    expect(pendingNote(0, 0)).toBe("Toca una cuando sepas qué pasó.");
   });
 });
