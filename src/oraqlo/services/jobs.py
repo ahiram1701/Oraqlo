@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -104,8 +105,41 @@ class JobRunner:
                 "INSERT INTO jobs (id, kind, status, params) VALUES (?, ?, 'queued', ?)",
                 (job_id, kind, dumps(params)),
             )
-        self.pool.submit(self._run, job_id, kind, params)
+        self._start(job_id, kind, params)
         return job_id
+
+    def submit_unique(self, kind: str, params: dict[str, Any] | None = None) -> str | None:
+        """Como `submit`, pero solo si no hay otro de ese tipo en cola o en marcha.
+        Mirar y encolar van en la misma transacción: dos peticiones a la vez (o el
+        planificador y un toque del usuario) no lanzan dos pasadas. None si ya había."""
+        if kind not in self.handlers:
+            raise ValueError(f"Tipo de job desconocido: {kind!r}")
+        params = params or {}
+        job_id = str(uuid.uuid4())
+        with self.db.tx() as conn:
+            busy = conn.execute(
+                "SELECT 1 FROM jobs WHERE kind = ? AND status IN ('queued', 'running') LIMIT 1",
+                (kind,),
+            ).fetchone()
+            if busy:
+                return None
+            conn.execute(
+                "INSERT INTO jobs (id, kind, status, params) VALUES (?, ?, 'queued', ?)",
+                (job_id, kind, dumps(params)),
+            )
+        self._start(job_id, kind, params)
+        return job_id
+
+    def _start(self, job_id: str, kind: str, params: dict[str, Any]) -> None:
+        future = self.pool.submit(self._run, job_id, kind, params)
+
+        def report(f) -> None:  # lo que escape de _run no se pierde en un Future sin leer
+            if not f.cancelled() and f.exception() is not None:
+                log.error(
+                    "Job %s (%s) terminó con un error interno", job_id, kind, exc_info=f.exception()
+                )
+
+        future.add_done_callback(report)
 
     def retry(self, job_id: str) -> str | None:
         """Relanza un job fallido o cancelado con el mismo tipo y parámetros."""
@@ -233,6 +267,22 @@ class JobRunner:
                 (job_id, seq, kind, dumps(data)),
             )
 
+    def _finish(self, job_id: str, status: str, **fields: Any) -> None:
+        """Marca el final del job. Si la BD falla, se reintenta una vez: un job que se
+        queda «running» bloquea las actualizaciones y las pasadas de su tipo."""
+        cols = {"status": status, "finished_at": _now(), **fields}
+        sql = "UPDATE jobs SET " + ", ".join(f"{c} = ?" for c in cols) + " WHERE id = ?"
+        for attempt in range(2):
+            try:
+                with self.db.tx() as conn:
+                    conn.execute(sql, (*cols.values(), job_id))
+                return
+            except Exception:
+                if attempt:
+                    log.exception("No se pudo cerrar el job %s como %s", job_id, status)
+                    raise
+                time.sleep(1.0)
+
     def _run(self, job_id: str, kind: str, params: dict[str, Any]) -> None:
         keep_awake.acquire()  # que el PC no se suspenda a mitad de un análisis
         try:
@@ -266,19 +316,18 @@ class JobRunner:
         except Exception as e:  # el fallo de un job se reporta, nunca tumba el servidor
             log.exception("Job %s (%s) falló", job_id, kind)
             message = f"{type(e).__name__}: {e}" if not str(e) else str(e)
-            emit("error", {"msg": message})
-            with self.db.tx() as conn:
-                conn.execute(
-                    "UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
-                    (message, _now(), job_id),
-                )
+            try:  # si esto falla (BD bloqueada...), el job tiene que acabar igual
+                emit("error", {"msg": message})
+            except Exception:
+                log.exception("No se pudo guardar el evento de error del job %s", job_id)
+            self._finish(job_id, "failed", error=message)
         else:
-            with self.db.tx() as conn:
-                conn.execute(
-                    "UPDATE jobs SET status = 'done', result = ?, run_id = ?, finished_at = ? "
-                    "WHERE id = ?",
-                    (dumps(result), result.get("run_id"), _now(), job_id),
-                )
+            run_id = result.get("run_id") if isinstance(result, dict) else None
+            try:
+                self._finish(job_id, "done", result=dumps(result), run_id=run_id)
+            except Exception as e:  # p. ej. un resultado que no se puede guardar
+                log.exception("No se pudo guardar el resultado del job %s", job_id)
+                self._finish(job_id, "failed", error=f"No se pudo guardar el resultado: {e}")
         finally:
             with self._lock:
                 self._seq.pop(job_id, None)

@@ -132,12 +132,20 @@ class Scheduler:
             except Exception as e:
                 log.exception("La tarea periódica %s falló", task.name)
                 # Reintento en RETRY_AFTER (no un día entero si es el backup diario)
-                # y el error queda guardado para mostrarlo en Diagnóstico.
-                retry_at = now + min(RETRY_AFTER, task.interval())
-                self.settings.set(self._retry_key(task.name), retry_at.isoformat())
-                self.settings.set(
-                    self._error_key(task.name), {"at": now.isoformat(), "error": str(e)[:300]}
-                )
+                # y el error queda guardado para mostrarlo en Diagnóstico. Si apuntarlo
+                # también falla (BD bloqueada, intervalo roto), se registra y se sigue con
+                # las demás tareas.
+                try:
+                    try:
+                        wait = min(RETRY_AFTER, task.interval())
+                    except Exception:
+                        wait = RETRY_AFTER
+                    self.settings.set(self._retry_key(task.name), (now + wait).isoformat())
+                    self.settings.set(
+                        self._error_key(task.name), {"at": now.isoformat(), "error": str(e)[:300]}
+                    )
+                except Exception:
+                    log.exception("No se pudo apuntar el fallo de la tarea %s", task.name)
             finally:
                 self._running.discard(task.name)
         return ran
@@ -148,7 +156,10 @@ class Scheduler:
 
         def loop() -> None:
             while not self._stop.wait(self.tick_s):
-                self.tick()
+                try:
+                    self.tick()
+                except Exception:  # el planificador no puede morir: backups, práctica...
+                    log.exception("Fallo en una vuelta del planificador; se sigue")
 
         self._thread = threading.Thread(target=loop, name="oraqlo-scheduler", daemon=True)
         self._thread.start()

@@ -117,7 +117,10 @@ class Database:
 
     @property
     def version(self) -> int:
-        return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
+        # Con el lock: varios hilos con el mismo SQL comparten la sentencia preparada y,
+        # sin él, uno puede reiniciarla mientras otro lee (fetchone() → None).
+        with self.lock:
+            return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
 
     def migrate(self) -> int:
         """Aplica las migraciones pendientes. Devuelve cuántas aplicó."""
@@ -161,10 +164,14 @@ class Database:
             self.conn.execute("BEGIN IMMEDIATE")
             try:
                 yield self.conn
+                self.conn.execute("COMMIT")
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                # Si SQLite ya deshizo la transacción, un ROLLBACK taparía el error real;
+                # si el COMMIT falló, sin él la conexión quedaría dentro de una transacción
+                # y todas las escrituras siguientes fallarían hasta reiniciar.
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
-            self.conn.execute("COMMIT")
 
     def query(self, sql: str, params: tuple | dict = ()) -> list[sqlite3.Row]:
         with self.lock:

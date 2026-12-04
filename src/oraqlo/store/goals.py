@@ -37,7 +37,16 @@ class SqliteGoalStore(GoalStore):
         self._upsert(goal)
 
     def update(self, goal: TrackedGoal) -> None:
-        self._upsert(goal)
+        """Solo actualiza: un check-in o un replan que tardó minutos no resucita un
+        objetivo que el usuario borró mientras tanto."""
+        with self.db.tx() as conn:
+            if goal.id not in self._goals:
+                raise KeyError(f"No hay objetivo con id '{goal.id}'.")
+            self._goals[goal.id] = goal
+            conn.execute(
+                "UPDATE goals SET status = ?, data = ?, updated_at = datetime('now') WHERE id = ?",
+                (goal.status, dumps(_goal_to_dict(goal)), goal.id),
+            )
 
     def delete(self, goal_id: str) -> None:
         with self.db.tx() as conn:

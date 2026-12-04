@@ -98,7 +98,7 @@ class CalibrationLedger:
         forecast = self._open.pop(forecast_id, None)
         if forecast is None:
             raise KeyError(
-                f"No hay predicción abierta con id '{forecast_id}'. Abiertas: {sorted(self._open)}"
+                f"No hay predicción abierta con id '{forecast_id}' ({len(self._open)} abiertas)."
             )
         if not forecast.distribution.outcomes:
             raise ValueError(
@@ -124,7 +124,7 @@ class CalibrationLedger:
         forecast = self._open.pop(forecast_id, None)
         if forecast is None:
             raise KeyError(
-                f"No hay predicción abierta con id '{forecast_id}'. Abiertas: {sorted(self._open)}"
+                f"No hay predicción abierta con id '{forecast_id}' ({len(self._open)} abiertas)."
             )
         self.version += 1
         return forecast
