@@ -85,9 +85,24 @@ export function dueTime(f: Forecast): number {
   return f.created_at ? parseDate(f.created_at).getTime() + f.horizon_days * 864e5 : Number.MAX_SAFE_INTEGER;
 }
 
-/** Ya debería saberse y le toca al usuario marcarla (la Práctica la resuelve Polymarket). */
-export function overdueForUser(f: Forecast, now = Date.now()): boolean {
-  return dueTime(f) <= now && forecastKind(f.source, f.question) !== "practica";
+/** Ya pasó su fecha pero es de Práctica: no la marca el usuario, espera a que cierre el mercado. */
+export function awaitingMarket(f: Forecast, now = Date.now()): boolean {
+  return dueTime(f) <= now && forecastKind(f.source, f.question) === "practica";
+}
+
+/** El texto de «Pendientes»: separa lo que toca marcar de lo que espera al mercado. */
+export function pendingNote(mine: number, market: number): string {
+  if (!mine && !market) return "Toca una cuando sepas qué pasó.";
+  const parts = [
+    mine
+      ? `${mine} ya ${mine === 1 ? "debería" : "deberían"} saberse: toca una y marca qué pasó, así Oraqlo aprende.`
+      : "No te toca marcar ninguna.",
+  ];
+  if (market)
+    parts.push(
+      `${market} de Práctica ${market === 1 ? "espera" : "esperan"} a que cierre el mercado: se ${market === 1 ? "resuelve sola" : "resuelven solas"}.`,
+    );
+  return parts.join(" ");
 }
 
 /** Qué le falta al mercado para resolver una de Práctica ya vencida. */
@@ -175,10 +190,12 @@ export default function Ledger() {
   const total = allOpen.length + allResolved.length;
   const now = Date.now();
   const kindOk = (f: Forecast) => kindMatches(kind, forecastKind(f.source, f.question));
+  const waiting = allOpen.filter((f) => awaitingMarket(f, now)).length;
 
   const open = useMemo(() => {
     const filtered = allOpen.filter((f) => {
-      const overdue = overdueForUser(f, now);
+      // «Ya deberían saberse» = ya pasó su fecha; con «Tuyas» eso deja fuera la Práctica.
+      const overdue = dueTime(f) <= now;
       return (
         kindOk(f) &&
         includesText(f.question, query) &&
@@ -241,9 +258,22 @@ export default function Ledger() {
       <Card>
         <SectionTitle aside={<Badge>{countLabel(open.length, allOpen.length)}</Badge>}>Pendientes</SectionTitle>
         <p className="-mt-1 mb-3 text-xs text-muted">
-          {data?.overdue
-            ? `${data.overdue} ya deberían saberse. Toca una y marca qué pasó: así Oraqlo aprende.`
-            : "Toca una cuando sepas qué pasó."}
+          {pendingNote(data?.overdue ?? 0, waiting)}
+          {waiting > 0 && !(kind === "practica" && state === "vencidas") && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="text-accent underline"
+                onClick={() => {
+                  setKind("practica");
+                  setState("vencidas");
+                }}
+              >
+                Verlas
+              </button>
+            </>
+          )}
         </p>
         {allOpen.length > 1 && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
