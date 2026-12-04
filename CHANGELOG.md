@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.23.0](https://github.com/ahiram1701/Oraqlo/compare/v0.22.0...v0.23.0) (2026-12-04)
+
+
+### Novedades
+
+* la mezcla con el mercado se corrige con lo que enseña la Práctica ([#115](https://github.com/ahiram1701/Oraqlo/issues/115)) ([8593600](https://github.com/ahiram1701/Oraqlo/commit/8593600eac2209da343b1663b9051c0f07a1282d))
+
+
+### Correcciones
+
+* los trabajos largos ya no pisan lo que haces mientras tanto ([#114](https://github.com/ahiram1701/Oraqlo/issues/114)) ([98797c4](https://github.com/ahiram1701/Oraqlo/commit/98797c45ef5afad8f01195d9e5cab66396eee3d9))
+
+
+### Rendimiento
+
+* la lista de predicciones y la Práctica pesan y se sondean mucho menos ([#116](https://github.com/ahiram1701/Oraqlo/issues/116)) ([f18e03a](https://github.com/ahiram1701/Oraqlo/commit/f18e03aeb98780e30aa64f6c8b244b357bab0e7b))
+
 ## [0.22.0](https://github.com/ahiram1701/Oraqlo/compare/v0.21.0...v0.22.0) (2026-11-30)
 
 
