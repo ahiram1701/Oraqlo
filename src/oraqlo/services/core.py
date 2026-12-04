@@ -56,7 +56,7 @@ from oraqlo.llm.ollama import (
 from oraqlo.llm.registry import ProviderRegistry, provider_info
 from oraqlo.llm.websearch import WEB_SEARCH_KEY_ENV, OllamaWebClient
 from oraqlo.memory import recalibration, scorecard
-from oraqlo.memory.blend import market_share
+from oraqlo.memory.blend import market_share, mix_correction
 from oraqlo.memory.recalibration import Recalibration, llm_source, user_resolvable
 from oraqlo.panel import ROLE_PROMPTS, RoleConfig, SequentialPanel
 from oraqlo.report import render_goal_report_markdown, render_report_markdown, slugify
@@ -301,6 +301,7 @@ class OraqloService:
             reference=reference,
             weigh=lambda names: model_weights(ledger, names),
             market_share=lambda platform: market_share(ledger, platform),
+            mix_correction=lambda platform, share: mix_correction(ledger, platform, share),
         )
 
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:
@@ -373,13 +374,21 @@ class OraqloService:
             emit("log", {"msg": f"Vigilaré {len(signals)} señales y te avisaré si algo cambia."})
         return w.view()
 
-    def set_watch(self, forecast_id: str, enabled: bool) -> dict:
+    def set_watch(self, forecast_id: str, enabled: bool) -> dict | None:
         w = self.watches.find(forecast_id)
+        if w is None and not enabled:
+            # Apagar lo que no se vigilaba: nada que hacer (y nada de llamar al modelo).
+            if all(f.id != forecast_id for f in self.store.ledger.open_forecasts):
+                raise KeyError(f"No hay una previsión abierta con id {forecast_id}")
+            return None
         if w is None:
             ledger = self.store.ledger
             forecast = next((f for f in ledger.open_forecasts if f.id == forecast_id), None)
             if forecast is None:
                 raise KeyError(f"No hay una previsión abierta con id {forecast_id}")
+            options = self.options()
+            if not options.get("watch"):
+                raise ValueError("La vigilancia está apagada en Ajustes.")
             view = self._start_watch(forecast)
             if view is None:
                 raise ValueError("Para vigilar hace falta la búsqueda web (clave de Ollama).")
@@ -411,8 +420,29 @@ class OraqloService:
 
     def _count_check(self) -> None:
         today = date.today().isoformat()
-        state = self.store.settings.get("watch.checks", {}) or {}
-        self.store.settings.set("watch.checks", {today: int(state.get(today, 0)) + 1})
+        self.store.settings.update(
+            "watch.checks", lambda state: {today: int((state or {}).get(today, 0)) + 1}
+        )
+
+    def _job_save(self, w: watching.Watch) -> bool:
+        """Guarda lo que hizo un trabajo de vigilancia sin pisar al usuario: si mientras
+        investigaba la borró, no la resucita; si la apagó, sigue apagada."""
+        with self.store.db.lock:
+            stored = self.watches.get(w.root)
+            if stored is None:
+                return False
+            w.enabled = stored.enabled
+            return self.watches.update(w)
+
+    def _still_watching(self, w: watching.Watch) -> bool:
+        """¿Sigue teniendo sentido re-predecir? (el usuario pudo resolverla, descartarla
+        o apagar la vigilancia mientras se investigaba)."""
+        stored = self.watches.get(w.root)
+        if stored is None or not stored.enabled or stored.latest != w.latest:
+            return False
+        if w.kind == "goal":
+            return True
+        return any(f.id == w.latest for f in self.store.ledger.open_forecasts)
 
     def watch_due(self, now: datetime | None = None) -> list[watching.Watch]:
         """Vigilancias que tocan ya, dentro del presupuesto de hoy."""
@@ -453,7 +483,7 @@ class OraqloService:
                 log.exception("Vigilancia de %s falló", w.root)
                 errors.append(f"{w.question[:60]}: {e}")
                 w.last_check = datetime.now(UTC).isoformat()
-                self.watches.save(w)
+                self._job_save(w)
                 continue
             if change is None:
                 continue
@@ -476,12 +506,12 @@ class OraqloService:
         now = datetime.now(UTC).isoformat()
         w.last_check = now
         if brief is None:
-            self.watches.save(w)
+            self._job_save(w)
             return None
         seen = {f.casefold() for f in w.facts}
         fresh = [f.text for f in brief.facts if f.text.casefold() not in seen]
         if not fresh:
-            self.watches.save(w)
+            self._job_save(w)
             return None
         provider, r = self._role("investigador")
         current = self._current_text(w)
@@ -493,7 +523,7 @@ class OraqloService:
                 w.signals[idx].triggered_at = now
                 triggered.append(w.signals[idx].text)
         if not verdict.relevant and not triggered:
-            self.watches.save(w)
+            self._job_save(w)
             return None
         why = verdict.summary or "Hay novedades relevantes."
         if w.kind == "goal":
@@ -516,9 +546,12 @@ class OraqloService:
         why: str,
         triggered: list[str],
         emit: Emit,
-    ) -> dict:
+    ) -> dict | None:
         ledger = self.store.ledger
-        previous = next(f for f in ledger.open_forecasts if f.id == w.latest)
+        previous = next((f for f in ledger.open_forecasts if f.id == w.latest), None)
+        if previous is None:  # se resolvió o descartó mientras se investigaba
+            self._job_save(w)
+            return None
         days_left = max(1, int((w.deadline - datetime.now(UTC)).total_seconds() // 86400))
         oracle = self._oracle(emit)
         # Los mismos escenarios que la versión anterior: si no, no se pueden comparar.
@@ -534,6 +567,11 @@ class OraqloService:
         provider, r = self._role("oraculo")
         with contextlib.suppress(Exception):  # la explicación es un adorno: la cifra ya está
             forecast = explain(provider, r.model, w.question, forecast)
+        if not self._still_watching(w):
+            # Mientras el Oráculo pensaba, el usuario la resolvió, descartó o dejó de
+            # vigilar: una versión nueva reabriría lo que ya cerró.
+            self._job_save(w)
+            return None
         ledger.record(forecast)
         self._record_voices(forecast, oracle)
         old = previous.distribution.outcomes
@@ -545,7 +583,7 @@ class OraqloService:
         notify = self._should_alert(watching.moved(w.baseline, new), triggered)
         if notify:
             w.alerted = dict(new)
-        self.watches.save(w)
+        self._job_save(w)
         delta = watching.moved(old, new)
         top = max(new, key=lambda k: new[k])
         body = f"{why} Ahora: «{top}» {new[top]:.0%}"
@@ -610,7 +648,7 @@ class OraqloService:
         notify = new_replan or self._should_alert(watching.moved(w.alerted, now_p), triggered)
         if notify:
             w.alerted = now_p
-        self.watches.save(w)
+        self._job_save(w)
         delta = abs(checkin.p_estimate - before)
         body = f"{why} P(objetivo): {before:.0%} → {checkin.p_estimate:.0%}."
         if checkin.replan_recommended:
@@ -1065,7 +1103,9 @@ class OraqloService:
         if report.errors and not report.predicted and not report.resolved:
             # Nada salió bien: es un fallo (rojo y con aviso), no un "listo" engañoso.
             raise PracticeFailed("; ".join(dict.fromkeys(report.errors))[:400])
-        self.store.settings.set(PRACTICE_STATUS_KEY, report.market_status)
+        if report.market_status:
+            # Vacío también si la consulta a Polymarket falló: no borrar lo que se sabía.
+            self.store.settings.set(PRACTICE_STATUS_KEY, report.market_status)
         for error in report.errors:
             emit("log", {"msg": f"Aviso: {error}"})
         result = {
@@ -1152,7 +1192,10 @@ class OraqloService:
             emit("log", {"msg": f"Buscando qué pasó: {f.question[:80]}"})
             checked += 1
             today = date.today().isoformat()
-            self.store.settings.set("resolution-checks", {today: self._resolve_checks_today() + 1})
+            self.store.settings.update(
+                "resolution-checks",
+                lambda state, day=today: {day: int((state or {}).get(day, 0)) + 1},
+            )
             now = datetime.now(UTC)
             try:
                 proposal = resolver.propose(f, provider, r.model, web, now)
@@ -1296,6 +1339,11 @@ class OraqloService:
         by_id = {f.id: f for f in ledger.open_forecasts}
         if forecast_id not in by_id:
             raise KeyError(f"No hay una predicción abierta con id {forecast_id}")
+        if not by_id[forecast_id].distribution.outcomes:
+            # Antes de tocar las versiones anteriores: si no, quedarían resueltas y esta no.
+            raise ValueError(
+                "Esta predicción es un intervalo sin escenarios: no se puede puntuar. Descártala."
+            )
         raw = outcome
         outcome = self._outcome_for(forecast_id, raw)
         foreseen = canonical_outcome(by_id[forecast_id].distribution.outcomes, outcome)

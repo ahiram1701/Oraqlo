@@ -150,9 +150,28 @@ def test_comite_en_el_oraculo_combina_y_sobrevive_a_un_fallo():
     assert 0.6 < f.distribution.outcomes["sí"] < 0.7
     assert any(a.startswith("Comité de 2 modelos") for a in f.assumptions)
     assert any("c no respondió" in msg for msg in progress)
-    # Cada miembro recibe su enfoque y los escenarios del primero.
-    sent_b = next(m for model, m in provider.calls if model == "b")
-    assert LENSES[1] in sent_b[-1].content and '"sí", "no"' in sent_b[-1].content
+    # Cada miembro recibe un enfoque (distinto del de los demás) y los escenarios del primero.
+    sent = {model: m[-1].content for model, m in provider.calls}
+    used = [next(i for i, lens in enumerate(LENSES) if lens in sent[m]) for m in "abc"]
+    assert sorted(used) == [0, 1, 2]
+    assert '"sí", "no"' in sent["b"]
+
+
+def test_los_enfoques_giran_por_pregunta_sin_perder_ninguno():
+    from oraqlo.forecaster.committee import rotated
+
+    members = [Member(None, m, LENSES[i]) for i, m in enumerate("abc")]  # type: ignore[arg-type]
+    seen = {m.model: set() for m in members}
+    for q in (f"¿Pregunta {i}?" for i in range(30)):
+        turn = rotated(members, q)
+        assert sorted(m.lens for m in turn) == sorted(LENSES[:3])  # los mismos tres
+        assert [m.model for m in turn] == ["a", "b", "c"]  # el primero sigue mandando
+        assert rotated(members, q) == turn  # la misma pregunta, el mismo reparto
+        for m in turn:
+            seen[m.model].add(m.lens)
+    assert all(len(lenses) == 3 for lenses in seen.values())  # cada modelo pasa por todos
+    alone = [Member(None, "a", LENSES[i]) for i in range(2)]  # type: ignore[arg-type]
+    assert rotated(alone, "¿x?") == alone  # un solo modelo: nada que repartir
 
 
 # ── tasa base numérica ───────────────────────────────────────────────────

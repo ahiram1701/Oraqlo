@@ -179,7 +179,8 @@ class GoalStore:
         self._save()
 
     def list_active(self) -> list[TrackedGoal]:
-        return [g for g in self._goals.values() if g.status == "activo"]
+        # Copia primero: un trabajo puede añadir un objetivo mientras se recorre.
+        return [g for g in list(self._goals.values()) if g.status == "activo"]
 
     def list_all(self) -> list[TrackedGoal]:
         return list(self._goals.values())

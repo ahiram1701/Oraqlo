@@ -193,7 +193,13 @@ class Launcher:
             raise SystemExit("No hay current.txt: reinstala Oraqlo.")
         pending = self.read("pending.txt") == version
         self.resolve_port()
-        proc = self.spawn(self.command(version))
+        try:
+            proc = self.spawn(self.command(version))
+        except OSError as e:
+            # Versión a medio instalar (falta su python.exe): volver a la anterior en vez
+            # de caerse, que dejaría Oraqlo apagado hasta repararlo a mano.
+            self.log(f"{version} no se puede lanzar ({e})")
+            return None if self.rollback(version) is not None else 1
         if pending:
             if not self.wait_healthy(proc):
                 proc.kill()

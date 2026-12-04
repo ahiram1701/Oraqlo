@@ -318,7 +318,7 @@ def create_app(
         """Mira cada poco si alguna vigilancia toca; el intervalo de cada una y el
         presupuesto diario los respeta `watch_due`."""
         if runner.active("watch") == 0 and service.watch_due():
-            runner.submit("watch", {})
+            runner.submit_unique("watch", {})
 
     scheduler.add(
         PeriodicTask(
@@ -333,7 +333,7 @@ def create_app(
 
     def submit_resolve_check() -> None:
         if runner.active("resolve_check") == 0 and service.resolve_due():
-            runner.submit("resolve_check", {})
+            runner.submit_unique("resolve_check", {})
 
     scheduler.add(
         PeriodicTask(
@@ -402,6 +402,12 @@ def create_app(
                     "status": "unmanaged",
                     "detail": result.detail + " Esta copia es de desarrollo: actualízala con git.",
                 }
+            if settings.get("update.staged") == result.version:
+                # Ya preparada: rehacerla borraría su entorno justo cuando puede activarse.
+                return {
+                    "status": "staged",
+                    "detail": f"Versión {result.version} lista para activarse.",
+                }
             if cfg.updates.mode == "auto" or settings.get("update.approved"):
                 stage_in_background()
                 return {
@@ -414,6 +420,9 @@ def create_app(
         version = settings.get("update.staged")
         if not version or runner.active():
             return  # con trabajos en curso se pospone al siguiente tick
+        current = staging["thread"]
+        if current is not None and current.is_alive():
+            return  # aún se está instalando: activarla ahora la dejaría a medias
         if cfg.updates.mode != "auto" and not settings.get("update.approved"):
             return
         updater.activate(version, cfg.backups_dir)
@@ -1056,7 +1065,7 @@ def create_app(
     # ── jobs + SSE ────────────────────────────────────────────────────────
 
     @app.get("/api/jobs")
-    def jobs_list(limit: int = 30, kind: str | None = None) -> list[dict]:
+    def jobs_list(limit: int = Query(30, ge=1, le=500), kind: str | None = None) -> list[dict]:
         return runner.list(limit=limit, kind=kind)
 
     @app.get("/api/jobs/{job_id}")
@@ -1089,7 +1098,8 @@ def create_app(
 
     @app.get("/api/jobs/{job_id}/events")
     async def jobs_events(job_id: str, request: Request, after: int = 0) -> StreamingResponse:
-        job_or_404(job_id)
+        # Fuera del bucle de eventos: espera al cerrojo de la BD (p. ej. durante un backup).
+        await asyncio.to_thread(job_or_404, job_id)
         last_id = request.headers.get("last-event-id")
         cursor = int(last_id) if last_id and last_id.isdigit() else after
 
@@ -1228,7 +1238,7 @@ def create_app(
             raise HTTPException(404, _message(e)) from e
 
     @app.put("/api/ledger/{forecast_id}/watch")
-    def ledger_watch(forecast_id: str, body: WatchIn) -> dict:
+    def ledger_watch(forecast_id: str, body: WatchIn) -> dict | None:
         try:
             return service.set_watch(forecast_id, body.enabled)
         except KeyError as e:
@@ -1244,7 +1254,10 @@ def create_app(
             raise HTTPException(
                 409, "Ahora no toca revisar nada (o se acabó el presupuesto de hoy)."
             )
-        return {"job_id": runner.submit("watch", {})}
+        job_id = runner.submit_unique("watch", {})
+        if job_id is None:
+            raise HTTPException(409, "Ya hay una revisión de vigilancia en curso.")
+        return {"job_id": job_id}
 
     @app.get("/api/options")
     def options_get() -> dict:
@@ -1314,7 +1327,7 @@ def create_app(
             raise HTTPException(422, f"Estado inválido; válidos: {MILESTONE_STATUSES}")
         try:
             tracker().set_milestone(goal_id, index, body.status)
-        except (IndexError, ValueError) as e:
+        except (GoalTrackError, IndexError, ValueError) as e:
             raise HTTPException(422, str(e)) from e
         return goal_json(service.store.goals.get(goal_id))
 

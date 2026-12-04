@@ -37,6 +37,7 @@ from oraqlo.forecaster.committee import (
     build_members,
     combine,
     member_source,
+    rotated,
     run_members,
     weights_note,
 )
@@ -394,7 +395,9 @@ class PracticeEngine:
                 progress(f"  {member.model} no respondió ({e}); sigo sin él")
 
         answers = run_members(
-            self.members, lambda m: self._ask_member(m, system, user, labels), on_error=failed
+            rotated(self.members, market.question),
+            lambda m: self._ask_member(m, system, user, labels),
+            on_error=failed,
         )
         if not answers:
             raise PracticeError(errors[0] if errors else "Ningún modelo respondió.")
@@ -417,7 +420,8 @@ class PracticeEngine:
             assumptions.append(f"Tasa base: {base_rate}")
         if self.committee:
             assumptions.append(weights_note(self.weights or {}, per_model))
-        group = group_key("practica", len(outcomes), self._horizon(market).days)
+        # Días con decimales, como al aprender (recalibration.group_of).
+        group = group_key("practica", len(outcomes), self._horizon(market).total_seconds() / 86400)
         if recal is not None and recal.active_for(group):
             outcomes = clamp(recal.apply(outcomes, group))
             assumptions.append(recal.note(group))

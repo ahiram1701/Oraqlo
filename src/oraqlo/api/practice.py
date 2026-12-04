@@ -36,7 +36,7 @@ def practice_router(service: OraqloService, runner: JobRunner, scheduler: Schedu
 
     def submit_practice() -> None:
         if runner.active("practice") == 0:
-            runner.submit("practice", {})
+            runner.submit_unique("practice", {})
 
     def finished_at() -> datetime | None:
         """Fin de la última pasada que salió bien (botón, CLI o planificador)."""
@@ -109,7 +109,9 @@ def practice_router(service: OraqloService, runner: JobRunner, scheduler: Schedu
     def practice_run() -> dict:
         if runner.active("practice"):
             raise HTTPException(409, "Ya hay una pasada de práctica en curso.")
-        job_id = runner.submit("practice", {})
+        job_id = runner.submit_unique("practice", {})
+        if job_id is None:  # otra petición se adelantó entre la comprobación y aquí
+            raise HTTPException(409, "Ya hay una pasada de práctica en curso.")
         # Cuenta como la última pasada: la automática no se repite justo después.
         scheduler.mark("practice", datetime.now(UTC))
         return {"job_id": job_id}
