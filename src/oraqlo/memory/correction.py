@@ -35,10 +35,14 @@ EDGE = 1e-3
 
 
 class _Case(Protocol):
-    oraqlo: dict[str, float]
-    market: dict[str, float]
-    actual: str
-    template: str
+    @property
+    def oraqlo(self) -> dict[str, float]: ...
+    @property
+    def market(self) -> dict[str, float]: ...
+    @property
+    def actual(self) -> str: ...
+    @property
+    def template(self) -> str: ...
 
 
 def _logit(p: float) -> float:
