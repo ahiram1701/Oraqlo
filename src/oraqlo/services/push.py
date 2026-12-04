@@ -37,6 +37,15 @@ class PushService:
         keys = self.settings.get("push.vapid")
         if keys:
             return keys["private_pem"], keys["public_key"]
+        # Con el cerrojo y volviendo a mirar: dos dispositivos que piden la clave a la vez
+        # en una instalación nueva generarían dos pares, y el que pierde no recibe nada.
+        with self.db.lock:
+            keys = self.settings.get("push.vapid")
+            if keys:
+                return keys["private_pem"], keys["public_key"]
+            return self._generate_keys()
+
+    def _generate_keys(self) -> tuple[str, str]:
         from cryptography.hazmat.primitives import serialization
         from py_vapid import Vapid01
 

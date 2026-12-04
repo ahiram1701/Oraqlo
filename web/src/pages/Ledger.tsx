@@ -488,7 +488,7 @@ function ProposalPanel({ id, proposal, onConfirm }: { id: string; proposal: Resu
 export function WatchPanel({ id, watch, top }: { id: string; watch: WatchView | null; top?: string }) {
   const qc = useQueryClient();
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => api.put<WatchView>(`/ledger/${id}/watch`, { enabled }),
+    mutationFn: (enabled: boolean) => api.put<WatchView | null>(`/ledger/${id}/watch`, { enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ledger"] }),
   });
   const last = watch?.history.at(-1);

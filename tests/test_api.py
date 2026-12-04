@@ -279,7 +279,7 @@ def test_scheduler_arma_y_dispara_practica(env, monkeypatch):
     client, _service, app, _ = env
     submitted = []
     monkeypatch.setattr(
-        app.state.runner, "submit", lambda kind, params=None: submitted.append(kind)
+        app.state.runner, "submit_unique", lambda kind, params=None: submitted.append(kind)
     )
     client.put("/api/practice", json={"auto": True, "interval_min": 30})
     scheduler = app.state.scheduler
@@ -295,7 +295,7 @@ def test_scheduler_arma_y_dispara_practica(env, monkeypatch):
 
 def test_pasada_manual_cuenta_como_ultima(env, monkeypatch):
     client, _service, app, _ = env
-    monkeypatch.setattr(app.state.runner, "submit", lambda kind, params=None: "job-1")
+    monkeypatch.setattr(app.state.runner, "submit_unique", lambda kind, params=None: "job-1")
     monkeypatch.setattr(app.state.runner, "active", lambda kind=None: 0)
     client.put("/api/practice", json={"auto": True, "interval_min": 60})
     scheduler = app.state.scheduler

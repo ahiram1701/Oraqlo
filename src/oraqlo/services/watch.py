@@ -148,14 +148,30 @@ class WatchStore:
 
     def save(self, watch: Watch) -> None:
         watch.facts = watch.facts[-MAX_FACTS:]
-        self.settings.set(_key(watch.root), watch.to_dict())
-        roots = self.roots()
-        if watch.root not in roots:
-            self.settings.set(INDEX_KEY, [*roots, watch.root])
+        with self.settings.db.lock:  # el documento y el índice, juntos
+            self.settings.set(_key(watch.root), watch.to_dict())
+            self.settings.update(
+                INDEX_KEY,
+                lambda roots: [
+                    *(roots or []),
+                    *([] if watch.root in (roots or []) else [watch.root]),
+                ],
+                [],
+            )
+
+    def update(self, watch: Watch) -> bool:
+        """Guarda una vigilancia que ya existía. Si mientras tanto se borró, no la
+        resucita: devuelve False."""
+        with self.settings.db.lock:
+            if watch.root not in self.roots() or self.get(watch.root) is None:
+                return False
+            self.save(watch)
+            return True
 
     def delete(self, root: str) -> None:
-        self.settings.set(_key(root), None)
-        self.settings.set(INDEX_KEY, [r for r in self.roots() if r != root])
+        with self.settings.db.lock:
+            self.settings.set(_key(root), None)
+            self.settings.update(INDEX_KEY, lambda roots: [r for r in roots or [] if r != root], [])
 
     def superseded(self) -> set[str]:
         """Versiones viejas: ya hay otra más reciente de la misma pregunta."""
