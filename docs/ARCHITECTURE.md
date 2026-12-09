@@ -82,7 +82,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
 ### Servicios (`services/`)
 
-- **`OraqloService`**: todos los flujos sin interfaz. Previsión, análisis completo, ciclo sobre un caso, objetivo, check-in, re-plan, práctica, calibración.
+- **`OraqloService`**: todos los flujos sin interfaz. Previsión, análisis completo, ciclo sobre un caso, objetivo, check-in, re-plan, práctica, calibración. Vive en `services/core.py`; la vigilancia (`core_watch.py`) y las predicciones guardadas (`core_ledger.py`) son partes suyas en módulos aparte, de las que hereda.
 - **`JobRunner`**: cada flujo largo es un job persistido. Sus eventos llevan número de secuencia, así que el SSE se reanuda con `Last-Event-ID`. Los jobs interrumpidos por un reinicio se marcan como fallidos.
 - **`Scheduler`**: tareas periódicas cuya última ejecución se guarda en la base. Son la práctica, la vigilancia, los avisos de hitos, las actualizaciones y el backup diario.
 - **`watch.py`** (vigilancia): señales por previsión u objetivo guardadas en `settings` (`watch.<id>`). La tarea `vigilar` (un job) investiga lo nuevo con presupuesto diario y, si importa, vuelve a predecir encadenando versiones (o hace un check-in del objetivo). Avisa si salta una señal o si la probabilidad se ha movido lo bastante desde el último aviso. La versión nueva conserva los escenarios de la anterior, y los plazos cortos se miran a cada tercio. Al resolver una versión se resuelven todas.

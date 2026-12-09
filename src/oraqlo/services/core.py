@@ -14,13 +14,11 @@ from __future__ import annotations
 import contextlib
 import logging
 import uuid
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar
 
 from oraqlo.agent import OraqloAgent
-from oraqlo.autopractice import extract_market_id
 from oraqlo.casefile import CaseSpec, case_to_dict, parse_case
 from oraqlo.config import (
     OraqloConfig,
@@ -42,7 +40,7 @@ from oraqlo.forecaster.committee import (
     model_weights,
     pick_committee,
 )
-from oraqlo.forecaster.ensemble import MEMBER_SEP, resolve_group
+from oraqlo.forecaster.ensemble import MEMBER_SEP
 from oraqlo.forecaster.explain import explain
 from oraqlo.forecaster.llm import LLMForecaster
 from oraqlo.goals import GoalStrategist
@@ -55,14 +53,17 @@ from oraqlo.llm.ollama import (
 )
 from oraqlo.llm.registry import ProviderRegistry, provider_info
 from oraqlo.llm.websearch import WEB_SEARCH_KEY_ENV, OllamaWebClient
-from oraqlo.memory import recalibration, scorecard
+from oraqlo.memory import recalibration
 from oraqlo.memory.blend import market_share, mix_correction
-from oraqlo.memory.recalibration import Recalibration, llm_source, user_resolvable
+from oraqlo.memory.recalibration import Recalibration, llm_source
 from oraqlo.panel import ROLE_PROMPTS, RoleConfig, SequentialPanel
 from oraqlo.report import render_goal_report_markdown, render_report_markdown, slugify
 from oraqlo.research import ResearchBrief, Researcher
 from oraqlo.services import resolver
 from oraqlo.services import watch as watching
+from oraqlo.services.core_ledger import PRACTICE_STATUS_KEY, LedgerMixin
+from oraqlo.services.core_watch import WatchMixin
+from oraqlo.services.emit import Emit, _noop
 from oraqlo.services.serialize import forecast_json, goal_json, resolved_json, to_jsonable
 from oraqlo.simulator.base import TreeSearchEngine
 from oraqlo.store import Store
@@ -70,11 +71,6 @@ from oraqlo.strategy.planner import ExpectedUtilityPlanner
 from oraqlo.world_model import WorldModel, WorldState
 
 log = logging.getLogger(__name__)
-
-Emit = Callable[[str, dict[str, Any]], None]
-
-
-PRACTICE_STATUS_KEY = "practice.market_status"  # fase en Polymarket de las vencidas
 
 
 class PracticeFailed(RuntimeError):
@@ -93,11 +89,7 @@ class NeedsInput(Exception):  # no es un error: es una pausa
         self.result = result
 
 
-def _noop(kind: str, data: dict[str, Any]) -> None:
-    pass
-
-
-class OraqloService:
+class OraqloService(WatchMixin, LedgerMixin):
     def __init__(self, config: OraqloConfig | None = None, store: Store | None = None) -> None:
         self.config = config or load_config()
         self.store = store or Store(self.config.db_path)
@@ -328,225 +320,6 @@ class OraqloService:
                 )
             )
 
-    # ── vigilancia (ver services.watch) ───────────────────────────────────
-
-    @property
-    def watches(self) -> watching.WatchStore:
-        return watching.WatchStore(self.store.settings)
-
-    def _start_watch(
-        self,
-        forecast: Forecast,
-        emit: Emit = _noop,
-        context: str = "",
-        signals: list[watching.Signal] | None = None,
-        kind: str = "forecast",
-        goal_id: str | None = None,
-        question: str | None = None,
-    ) -> dict | None:
-        """Empieza a vigilar una previsión (u objetivo). None si la vigilancia está
-        apagada o no hay búsqueda web con la que vigilar."""
-        options = self.options()
-        if not options.get("watch") or not options.get("web_search"):
-            return None
-        if signals is None:
-            provider, r = self._role("investigador")
-            try:
-                signals = watching.extract_signals(
-                    provider, r.model, forecast.question, forecast.distribution.outcomes, context
-                )
-            except Exception as e:  # vigilar es una ayuda: nunca tumba el análisis
-                emit("log", {"msg": f"No pude preparar la vigilancia ({e}).", "level": "warn"})
-                signals = []
-        created = forecast.created_at or datetime.now(UTC)
-        w = watching.Watch(
-            root=forecast.id,
-            question=question or forecast.question,
-            horizon_days=forecast.horizon.total_seconds() / 86400,
-            created_at=created.isoformat(),
-            chain=[forecast.id],
-            signals=signals,
-            kind=kind,
-            goal_id=goal_id,
-            history=[
-                {
-                    "at": created.isoformat(),
-                    "id": forecast.id,
-                    "outcomes": dict(forecast.distribution.outcomes),
-                    "why": "Previsión inicial.",
-                }
-            ],
-        )
-        self.watches.save(w)
-        if signals:
-            emit("log", {"msg": f"Vigilaré {len(signals)} señales y te avisaré si algo cambia."})
-        return w.view()
-
-    def set_watch(self, forecast_id: str, enabled: bool) -> dict | None:
-        w = self.watches.find(forecast_id)
-        if w is None and not enabled:
-            # Apagar lo que no se vigilaba: nada que hacer (y nada de llamar al modelo).
-            if all(f.id != forecast_id for f in self.store.ledger.open_forecasts):
-                raise KeyError(f"No hay una previsión abierta con id {forecast_id}")
-            return None
-        if w is None:
-            ledger = self.store.ledger
-            forecast = next((f for f in ledger.open_forecasts if f.id == forecast_id), None)
-            if forecast is None:
-                raise KeyError(f"No hay una previsión abierta con id {forecast_id}")
-            options = self.options()
-            if not options.get("watch"):
-                raise ValueError("La vigilancia está apagada en Ajustes.")
-            view = self._start_watch(forecast)
-            if view is None:
-                raise ValueError("Para vigilar hace falta la búsqueda web (clave de Ollama).")
-            w = self.watches.find(forecast_id)
-            assert w is not None
-        w.enabled = enabled
-        self.watches.save(w)
-        return w.view()
-
-    def sync_goal_watch(self, goal_id: str) -> None:
-        """Tras cambiar la fecha límite, la vigilancia del objetivo sigue hasta la nueva
-        (si no, se paraba en silencio en la antigua)."""
-        deadline = date.fromisoformat(self.store.goals.get(goal_id).deadline)
-        end = datetime.combine(deadline + timedelta(days=1), time.min, tzinfo=UTC)
-        for w in self.watches.all():
-            if w.kind == "goal" and w.goal_id == goal_id:
-                start = datetime.fromisoformat(w.created_at)
-                w.horizon_days = max(0.0, (end - start).total_seconds() / 86400)
-                self.watches.save(w)
-
-    def _watch_interval(self) -> timedelta:
-        return timedelta(hours=float(self.options()["watch_interval_hours"]))
-
-    def _checks_today(self) -> int:
-        # El día del usuario (hora local), no el de UTC: el presupuesto es «diario» para él.
-        today = date.today().isoformat()
-        state = self.store.settings.get("watch.checks", {}) or {}
-        return int(state.get(today, 0))
-
-    def _count_check(self) -> None:
-        today = date.today().isoformat()
-        self.store.settings.update(
-            "watch.checks", lambda state: {today: int((state or {}).get(today, 0)) + 1}
-        )
-
-    def _job_save(self, w: watching.Watch) -> bool:
-        """Guarda lo que hizo un trabajo de vigilancia sin pisar al usuario: si mientras
-        investigaba la borró, no la resucita; si la apagó, sigue apagada."""
-        with self.store.db.lock:
-            stored = self.watches.get(w.root)
-            if stored is None:
-                return False
-            w.enabled = stored.enabled
-            return self.watches.update(w)
-
-    def _still_watching(self, w: watching.Watch) -> bool:
-        """¿Sigue teniendo sentido re-predecir? (el usuario pudo resolverla, descartarla
-        o apagar la vigilancia mientras se investigaba)."""
-        stored = self.watches.get(w.root)
-        if stored is None or not stored.enabled or stored.latest != w.latest:
-            return False
-        if w.kind == "goal":
-            return True
-        return any(f.id == w.latest for f in self.store.ledger.open_forecasts)
-
-    def watch_due(self, now: datetime | None = None) -> list[watching.Watch]:
-        """Vigilancias que tocan ya, dentro del presupuesto de hoy."""
-        now = now or datetime.now(UTC)
-        options = self.options()
-        if not options.get("web_search"):
-            return []
-        budget = int(options["watch_daily_budget"]) - self._checks_today()
-        if budget <= 0:
-            return []
-        open_ids = {f.id for f in self.store.ledger.open_forecasts}
-        interval = self._watch_interval()
-        due = []
-        for w in self.watches.all():
-            if not w.due(now, interval):
-                continue
-            if w.kind == "goal":
-                try:
-                    if self.store.goals.get(w.goal_id or "").status != "activo":
-                        continue
-                except KeyError:
-                    continue
-            elif w.latest not in open_ids:
-                continue
-            due.append(w)
-        due.sort(key=lambda w: w.last_check or "")
-        return due[:budget]
-
-    def watch_run(self, emit: Emit = _noop) -> dict:
-        """Una pasada de vigilancia (la lanza el planificador como un trabajo más)."""
-        checked, updated, alerts, errors = 0, [], [], []
-        for w in self.watch_due():
-            checked += 1
-            self._count_check()
-            try:
-                change = self._check_watch(w, emit)
-            except Exception as e:
-                log.exception("Vigilancia de %s falló", w.root)
-                errors.append(f"{w.question[:60]}: {e}")
-                w.last_check = datetime.now(UTC).isoformat()
-                self._job_save(w)
-                continue
-            if change is None:
-                continue
-            updated.append(change)
-            if change["alert"] is not None:
-                alerts.append(change["alert"])
-        return {
-            "kind": "watch",
-            "checked": checked,
-            "updated": updated,
-            "alerts": alerts,
-            "errors": errors,
-        }
-
-    def _check_watch(self, w: watching.Watch, emit: Emit) -> dict | None:
-        """Investiga lo nuevo; si importa, re-predice (o hace check-in del objetivo)."""
-        emit("log", {"msg": f"Vigilando: {w.question[:80]}"})
-        days_left = max(1, int((w.deadline - datetime.now(UTC)).total_seconds() // 86400))
-        brief = self.research(watching.focus_question(w), days_left, emit)
-        now = datetime.now(UTC).isoformat()
-        w.last_check = now
-        if brief is None:
-            self._job_save(w)
-            return None
-        seen = {f.casefold() for f in w.facts}
-        fresh = [f.text for f in brief.facts if f.text.casefold() not in seen]
-        if not fresh:
-            self._job_save(w)
-            return None
-        provider, r = self._role("investigador")
-        current = self._current_text(w)
-        verdict = watching.assess_news(provider, r.model, w, fresh, current)
-        w.facts.extend(fresh)
-        triggered = []
-        for idx in verdict.triggered:
-            if w.signals[idx].triggered_at is None:
-                w.signals[idx].triggered_at = now
-                triggered.append(w.signals[idx].text)
-        if not verdict.relevant and not triggered:
-            self._job_save(w)
-            return None
-        why = verdict.summary or "Hay novedades relevantes."
-        if w.kind == "goal":
-            return self._recheck_goal(w, why, triggered)
-        return self._reforecast(w, brief, why, triggered, emit)
-
-    def _current_text(self, w: watching.Watch) -> str:
-        last = w.history[-1]["outcomes"] if w.history else {}
-        if w.kind == "goal":
-            try:
-                return f"P(objetivo) = {self.store.goals.get(w.goal_id or '').current_p:.0%}"
-            except KeyError:
-                return ""
-        return ", ".join(f"{k}: {v:.0%}" for k, v in sorted(last.items(), key=lambda kv: -kv[1]))
-
     def _reforecast(
         self,
         w: watching.Watch,
@@ -612,68 +385,6 @@ class OraqloService:
                 "title": "Cambió una previsión",
                 "body": f"{w.question[:80]} — {body}"[:300],
                 "url": "/predicciones",
-                "tag": f"watch-{w.root}",
-            }
-            if notify
-            else None,
-        }
-
-    def _should_alert(self, since_alert: float, triggered: list[str]) -> bool:
-        """Se avisa si saltó una señal o si se movió bastante DESDE EL ÚLTIMO AVISO: ni
-        uno diario por cambios pequeños ni silencio ante una deriva lenta."""
-        threshold = float(self.options()["watch_alert_points"]) / 100.0
-        return bool(triggered) or since_alert >= threshold - 1e-9
-
-    def _recheck_goal(self, w: watching.Watch, why: str, triggered: list[str]) -> dict | None:
-        goal_id = w.goal_id or ""
-        try:
-            goal = self.store.goals.get(goal_id)
-        except KeyError:
-            return None
-        before = goal.current_p
-        replan_before = bool(goal.checkins) and goal.checkins[-1].replan_recommended
-        provider, r = self._role("oraculo")
-        note = f"Vigilancia automática (no es del usuario): {why}"
-        if triggered:
-            note += " Condiciones que cambiaron: " + "; ".join(triggered)
-        checkin = GoalTracker(self.store.goals, self.store.ledger, provider, r.model).check_in(
-            goal_id, note
-        )
-        w.history.append(
-            {
-                "at": datetime.now(UTC).isoformat(),
-                "id": goal_id,
-                "outcomes": {"se logra": checkin.p_estimate, "no se logra": 1 - checkin.p_estimate},
-                "why": why,
-            }
-        )
-        # Sin avisos previos se parte de lo de antes de esta revisión (la primera entrada
-        # de la historia lleva otras etiquetas) y se guarda, para ver también la deriva lenta.
-        if w.alerted is None:
-            w.alerted = {"se logra": before}
-        now_p = {"se logra": checkin.p_estimate}
-        new_replan = checkin.replan_recommended and not replan_before
-        notify = new_replan or self._should_alert(watching.moved(w.alerted, now_p), triggered)
-        if notify:
-            w.alerted = now_p
-        self._job_save(w)
-        delta = abs(checkin.p_estimate - before)
-        body = f"{why} P(objetivo): {before:.0%} → {checkin.p_estimate:.0%}."
-        if checkin.replan_recommended:
-            body += " Conviene re-planificar."
-        return {
-            "root": w.root,
-            "question": w.question,
-            "id": goal_id,
-            "before": {"se logra": before},
-            "after": {"se logra": checkin.p_estimate},
-            "moved": delta,
-            "why": why,
-            "triggered": triggered,
-            "alert": {
-                "title": "Cambió un objetivo",
-                "body": f"{w.question[:80]} — {body}"[:300],
-                "url": f"/objetivos/{goal_id}",
                 "tag": f"watch-{w.root}",
             }
             if notify
@@ -1143,54 +854,6 @@ class OraqloService:
         goal = GoalTracker(self.store.goals, self.store.ledger, provider, r.model).replan(goal_id)
         return {"goal": goal_json(goal)}
 
-    # ── operaciones rápidas (síncronas) ──────────────────────────────────
-
-    def overdue_forecasts(
-        self, now: datetime | None = None, old: set[str] | None = None
-    ) -> list[Forecast]:
-        """Abiertas que ya deberían saberse y que tiene que resolver el usuario.
-        `old`: las versiones superadas, si ya se tienen (ahorra leer las vigilancias)."""
-        now = now or datetime.now(UTC)
-        old = self.watches.superseded() if old is None else old
-        return [
-            f
-            for f in self.store.ledger.open_forecasts
-            if user_resolvable(f.source, f.question)
-            and not recalibration.is_member(f.source)
-            and f.id not in old
-            and f.created_at
-            and f.created_at + f.horizon <= now
-        ]
-
-    # ── resolución asistida (ver services.resolver) ───────────────────────
-
-    @property
-    def proposals(self) -> resolver.ProposalStore:
-        return resolver.ProposalStore(self.store.settings)
-
-    def _resolve_checks_today(self) -> int:
-        state = self.store.settings.get("resolution-checks", {}) or {}
-        return int(state.get(date.today().isoformat(), 0))
-
-    def resolve_due(self, now: datetime | None = None) -> list[Forecast]:
-        """Vencidas cuyo resultado toca buscar, dentro del presupuesto de hoy. Los
-        objetivos no: cómo acabaron solo lo sabe el usuario."""
-        options = self.options()
-        if not options.get("propose_results") or not options.get("web_search"):
-            return []
-        now = now or datetime.now(UTC)
-        budget = resolver.DAILY_BUDGET - self._resolve_checks_today()
-        if budget <= 0:
-            return []
-        due = []
-        for f in self.overdue_forecasts(now):
-            if scorecard.forecast_kind(f.source, f.question) == "objetivo":
-                continue
-            known = self.proposals.get(f.id)
-            if known is None or known.due(now):
-                due.append(f)
-        return due[:budget]
-
     def resolve_check(self, emit: Emit = _noop) -> dict:
         """Busca cómo acabaron las vencidas y guarda propuestas. No resuelve ninguna."""
         found, errors, checked = [], [], 0
@@ -1218,224 +881,6 @@ class OraqloService:
             if proposal.status == resolver.FOUND:
                 found.append({"id": f.id, "question": f.question, "label": proposal.label})
         return {"kind": "resolve_check", "checked": checked, "found": found, "errors": errors}
-
-    def reject_proposal(self, forecast_id: str) -> None:
-        """«No es así»: no se vuelve a proponer para esta predicción."""
-        known = self.proposals.get(forecast_id)
-        if known is None or known.status != resolver.FOUND:
-            raise KeyError(f"No hay una propuesta para {forecast_id}")
-        known.status = resolver.REJECTED
-        self.proposals.save(forecast_id, known)
-
-    def ledger_view(self) -> dict:
-        ledger = self.store.ledger
-        # Las vigilancias se leen una vez (cada una es una consulta a la BD).
-        watches = self.watches.all()
-        by_latest = {w.latest: w for w in watches if w.kind == "forecast"}
-        old = {fid for w in watches for fid in w.chain[:-1]}
-        # Las que ya deberían saberse, primero (orden estable para el resto). Lo que dijo
-        # cada modelo del comité no es una predicción más: no sale en la lista.
-        overdue = {f.id for f in self.overdue_forecasts(old=old)}
-        open_forecasts = sorted(
-            (
-                f
-                for f in ledger.open_forecasts
-                if not recalibration.is_member(f.source) and f.id not in old
-            ),
-            key=lambda f: f.id not in overdue,
-        )
-
-        def with_proposal(item: dict) -> dict:
-            known = self.proposals.get(item["id"]) if item["id"] in overdue else None
-            item["proposal"] = known.view() if known else None
-            return item
-
-        def with_watch(item: dict) -> dict:
-            w = by_latest.get(item["id"])
-            item["watch"] = w.view() if w else None
-            return item
-
-        # Las de Práctica las resuelve Polymarket: se dice en qué fase está cada una.
-        market_status = self.store.settings.get(PRACTICE_STATUS_KEY) or {}
-
-        def with_market(item: dict) -> dict:
-            mid = extract_market_id(item["question"])
-            item["market_status"] = market_status.get(mid) if mid else None
-            return item
-
-        def lite(item: dict) -> dict:
-            # La lista no enseña los supuestos (eran ~3/4 de la respuesta, que va al móvil
-            # entera): están en GET /api/ledger/{id} y en el CSV.
-            item.pop("assumptions", None)
-            return item
-
-        return {
-            "overdue": len(overdue),
-            "open": [
-                lite(with_proposal(with_market(with_watch(forecast_json(f)))))
-                for f in open_forecasts
-            ],
-            "resolved": [
-                lite(with_watch(resolved_json(r)))
-                for r in reversed(ledger.resolved_forecasts)
-                if not recalibration.is_member(r.forecast.source) and r.forecast.id not in old
-            ],
-        }
-
-    def _members_of(self, forecast_id: str, forecasts) -> list[str]:
-        prefix = forecast_id + MEMBER_SEP
-        return [f.id for f in forecasts if f.id.startswith(prefix)]
-
-    def _chain(self, forecast_id: str) -> tuple[list[str], watching.Watch | None]:
-        """Todas las versiones de la previsión (la vigilancia las encadena)."""
-        w = self.watches.find(forecast_id)
-        if w is None or w.kind != "forecast":
-            return [forecast_id], None
-        return list(w.chain), w
-
-    def discard(self, forecast_id: str) -> None:
-        """Descarta una predicción abierta (con sus versiones) y lo que dijo cada voz."""
-        ledger = self.store.ledger
-        chain, w = self._chain(forecast_id)
-        open_ids = {f.id for f in ledger.open_forecasts}
-        if forecast_id not in open_ids:
-            raise KeyError(f"No hay una predicción abierta con id {forecast_id}")
-        for fid in chain:
-            if fid not in open_ids:
-                continue
-            members = self._members_of(fid, ledger.open_forecasts)
-            ledger.discard(fid)
-            self.proposals.delete(fid)
-            for mid in members:
-                ledger.discard(mid)
-        if w is not None:
-            self.watches.delete(w.root)
-
-    def delete_resolved(self, forecast_id: str) -> None:
-        """Borra una resuelta (con sus versiones) y lo que dijo cada voz del comité."""
-        ledger = self.store.ledger
-        chain, w = self._chain(forecast_id)
-        resolved_ids = {r.forecast.id for r in ledger.resolved_forecasts}
-        if forecast_id not in resolved_ids:
-            raise KeyError(f"No hay una predicción resuelta con id {forecast_id}")
-        for fid in chain:
-            if fid not in resolved_ids:
-                continue
-            members = self._members_of(fid, (r.forecast for r in ledger.resolved_forecasts))
-            ledger.delete_resolved(fid)
-            for mid in members:
-                ledger.delete_resolved(mid)
-        if w is not None:
-            self.watches.delete(w.root)
-
-    def _outcome_for(self, forecast_id: str, outcome: str) -> str:
-        """En una previsión numérica se puede resolver con el número que salió."""
-        forecast = next((f for f in self.store.ledger.open_forecasts if f.id == forecast_id), None)
-        if forecast is None or outcome in forecast.distribution.outcomes:
-            return outcome
-        spec = numeric.bins_of(forecast)
-        value = numeric.parse_number(outcome) if spec else None
-        if spec is None or value is None:
-            return outcome
-        return numeric.label_for(spec[1], value)
-
-    def resolve(self, forecast_id: str, outcome: str) -> list[dict]:
-        from oraqlo.memory.calibration import canonical_outcome
-
-        before = {r.forecast.id for r in self.store.ledger.resolved_forecasts}
-        ledger = self.store.ledger
-        by_id = {f.id: f for f in ledger.open_forecasts}
-        if forecast_id not in by_id:
-            raise KeyError(f"No hay una predicción abierta con id {forecast_id}")
-        if not by_id[forecast_id].distribution.outcomes:
-            # Antes de tocar las versiones anteriores: si no, quedarían resueltas y esta no.
-            raise ValueError(
-                "Esta predicción es un intervalo sin escenarios: no se puede puntuar. Descártala."
-            )
-        raw = outcome
-        outcome = self._outcome_for(forecast_id, raw)
-        foreseen = canonical_outcome(by_id[forecast_id].distribution.outcomes, outcome)
-        foreseen_here = foreseen in by_id[forecast_id].distribution.outcomes
-        chain, w = self._chain(forecast_id)
-        for fid in chain:
-            if fid not in by_id or fid == forecast_id:
-                continue
-            # Cada versión se resuelve con lo que salió traducido a SUS escenarios (sus
-            # intervalos, sus etiquetas). Si la versión vigente lo contemplaba y esta no
-            # (cambiaron los escenarios), no se puede puntuar con justicia: se descarta.
-            own = by_id[fid].distribution.outcomes
-            label = canonical_outcome(own, self._outcome_for(fid, raw))
-            if label in own or not foreseen_here:
-                resolve_group(ledger, fid, label)
-            else:
-                for mid in [fid, *self._members_of(fid, ledger.open_forecasts)]:
-                    ledger.discard(mid)
-        resolve_group(ledger, forecast_id, outcome)
-        for fid in chain:
-            self.proposals.delete(fid)
-        if w is not None:
-            w.enabled = False
-            self.watches.save(w)
-        return [
-            resolved_json(r)
-            for r in self.store.ledger.resolved_forecasts
-            if r.forecast.id not in before
-        ]
-
-    def calibration(
-        self,
-        kind: str | None = None,
-        model: str | None = None,
-        days: int | None = None,
-        bins: int = 10,
-    ) -> dict:
-        """Cómo de bien acierta: resumen frente al azar, fiabilidad, tendencia,
-        desgloses y peores fallos (ver memory.scorecard), con filtros."""
-        ledger = self.store.ledger
-        # Solo las de Oraqlo: el mercado es el rival de la Práctica (sale aparte, como
-        # referencia) y las preguntas que ya se sabían no cuentan, igual que en los duelos.
-        everything, market = scorecard.split_market(
-            ledger.resolved_forecasts, ledger.open_forecasts
-        )
-        items = scorecard.select(everything, kind=kind, model=model, days=days)
-        members = scorecard.committee_members(ledger.resolved_forecasts, ledger.open_forecasts)
-        reference = (
-            scorecard.select([*market, *members], days=days)
-            if kind in (None, "practica") and not model
-            else []
-        )
-        decided = recalibration.decided_markets(
-            [*ledger.open_forecasts, *(r.forecast for r in ledger.resolved_forecasts)]
-        )
-        open_n = sum(
-            1
-            for f in ledger.open_forecasts
-            if recalibration.counts_for_score(f, decided)
-            and (not kind or scorecard.forecast_kind(f.source, f.question) == kind)
-            and (not model or recalibration.model_of(f.source) == model)
-        )
-        card = scorecard.scorecard(items, bins=bins, reference=reference)
-        card["summary"]["open"] = open_n
-        return {
-            "n": len(items),
-            "filters": {
-                "kinds": sorted(
-                    {
-                        scorecard.forecast_kind(r.forecast.source, r.forecast.question)
-                        for r in everything
-                    },
-                    key=scorecard.KINDS.index,
-                ),
-                "models": sorted(
-                    {m for r in everything if (m := recalibration.model_of(r.forecast.source))}
-                ),
-            },
-            **card,
-            # Corrección aprendida por modelo de IA (se aplica a las previsiones nuevas).
-            "recalibration": [
-                {"model": m, **rc.as_dict()} for m, rc in recalibration.by_model(ledger).items()
-            ],
-        }
 
     def providers_view(self) -> dict:
         import os
