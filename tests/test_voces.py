@@ -399,6 +399,71 @@ def test_intervalos_validos_y_resolver_con_un_numero():
     assert numeric.parse_bins([[None, 10]], labels) is None
 
 
+def test_rps_premia_quedarse_cerca():
+    labels = ["menos de 10", "de 10 a 20", "20 o más"]
+    bins = numeric.parse_bins([[None, 10], [10, 20], [20, None]], labels)
+    assert bins is not None
+    low, mid, high = labels
+    # Todo en el intervalo que salió: perfecto.
+    assert numeric.rps({low: 1, mid: 0, high: 0}, bins, low) == 0
+    # El Brier castiga igual quedarse al lado que irse al otro extremo; el RPS, no.
+    assert numeric.rps({low: 0, mid: 1, high: 0}, bins, low) == pytest.approx(0.5)
+    assert numeric.rps({low: 0, mid: 0, high: 1}, bins, low) == pytest.approx(1.0)
+    # El azar (repartir por igual) depende de dónde caiga el resultado.
+    assert numeric.chance_rps(bins, low) == pytest.approx(5 / 18)
+    assert numeric.chance_rps(bins, mid) == pytest.approx(1 / 9)
+    # Probabilidades sin normalizar: se normalizan.
+    assert numeric.rps({low: 2, mid: 2, high: 0}, bins, low) == pytest.approx(0.125)
+    with pytest.raises(ValueError):
+        numeric.rps({low: 1}, bins, "otro")
+
+
+def test_calibracion_puntua_las_cantidades_con_rps():
+    from oraqlo.memory.scorecard import quantity_score
+
+    labels = ["menos de 10", "de 10 a 20", "20 o más"]
+    bins = numeric.parse_bins([[None, 10], [10, 20], [20, None]], labels)
+    assert bins is not None
+    ledger = CalibrationLedger()
+    for fid, outcomes in [("cerca", [0.1, 0.8, 0.1]), ("lejos", [0.1, 0.1, 0.8])]:
+        ledger.record(
+            Forecast(
+                id=fid,
+                question="¿Cuántos goles?",
+                distribution=Distribution(outcomes=dict(zip(labels, outcomes, strict=True))),
+                horizon=timedelta(days=7),
+                assumptions=[numeric.note("goles", bins)],
+                source="llm:m:prevision",
+            )
+        )
+        ledger.resolve(fid, "menos de 10")
+    ledger.record(
+        Forecast(
+            id="binaria",
+            question="¿Lloverá?",
+            distribution=Distribution(outcomes={"Sí": 0.7, "No": 0.3}),
+            horizon=timedelta(days=7),
+            source="llm:m:prevision",
+        )
+    )
+    ledger.resolve("binaria", "Sí")
+    card = quantity_score(ledger.resolved_forecasts)
+    assert card is not None and card["n"] == 2  # la binaria no cuenta
+    expected = (
+        numeric.rps(ledger.resolved_forecasts[0].forecast.distribution.outcomes, bins, labels[0])
+        + numeric.rps(ledger.resolved_forecasts[1].forecast.distribution.outcomes, bins, labels[0])
+    ) / 2
+    assert card["rps"] == pytest.approx(expected)
+    assert card["chance"] == pytest.approx(5 / 18)
+    # Las dos fallan el intervalo por igual para el Brier, pero «cerca» se queda más cerca.
+    near, far = ledger.resolved_forecasts[:2]
+    assert near.brier == pytest.approx(far.brier)
+    assert numeric.rps(near.forecast.distribution.outcomes, bins, labels[0]) < numeric.rps(
+        far.forecast.distribution.outcomes, bins, labels[0]
+    )
+    assert quantity_score([]) is None
+
+
 @pytest.mark.parametrize(
     ("text", "value"),
     [("1.234,5", 1234.5), ("1,234.5", 1234.5), ("12 %", 12.0), ("3e3", 3000.0), ("7,5", 7.5)],

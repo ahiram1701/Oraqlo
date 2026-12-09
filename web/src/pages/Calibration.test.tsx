@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import type { Calibration as Cal } from "../lib/api";
-import Calibration, { calibrationSentence, skillWords } from "./Calibration";
+import Calibration, { QuantityNote, calibrationSentence, skillWords } from "./Calibration";
 
 const stats = { n: 12, brier: 0.3, chance: 0.5, skill: 0.4 };
 const data: Cal = {
@@ -67,5 +67,14 @@ describe("Calibración en palabras", () => {
     expect(screen.getByText("10% peor que el azar")).toBeInTheDocument();
     expect(screen.getByText("¿Ganará el equipo local?")).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Tipo" })).toBeInTheDocument();
+  });
+});
+
+describe("Preguntas de cantidad", () => {
+  it("dice cuánto acierta contando la distancia, y cómo sería sin contarla", () => {
+    render(<QuantityNote q={{ n: 3, rps: 0.1, chance: 0.2, skill: 0.5, brier_skill: 0.1 }} />);
+    expect(screen.getByText(/En las 3 preguntas de cantidad/)).toHaveTextContent(
+      "En las 3 preguntas de cantidad, contando lo cerca que se quedaron del intervalo que salió: 50% mejor que el azar (sin contar la distancia: 10% mejor que el azar).",
+    );
   });
 });

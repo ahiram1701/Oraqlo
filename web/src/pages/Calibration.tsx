@@ -152,6 +152,18 @@ function WhatWorks() {
 const tooltipStyle = { background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 12 };
 const monthLabel = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString("es", { month: "short", year: "2-digit" });
 
+/** Las preguntas de cantidad, también con el RPS: cuenta lo cerca que se quedó. */
+export function QuantityNote({ q }: { q: NonNullable<Cal["quantity"]> }) {
+  const one = q.n === 1;
+  return (
+    <p className="mt-3 text-sm">
+      En {one ? "la pregunta" : `las ${q.n} preguntas`} de cantidad, contando lo cerca que se {one ? "quedó" : "quedaron"} del
+      intervalo que salió: <b className={skillTone(q.skill)}>{skillWords(q.skill)}</b>
+      {q.brier_skill != null && <span className="text-muted"> (sin contar la distancia: {skillWords(q.brier_skill)})</span>}.
+    </p>
+  );
+}
+
 export default function Calibration() {
   const [kind, setKind] = useStoredState<"todo" | ForecastKind>("oraqlo.calibration.kind", "todo");
   const [period, setPeriod] = useStoredState<Period>("oraqlo.calibration.period", "todo");
@@ -263,6 +275,7 @@ export default function Calibration() {
                 />
                 <Stat label="Predicciones resueltas" value={String(s.n)} hint={`${s.open} pendientes de resolver`} />
               </div>
+              {data?.quantity && <QuantityNote q={data.quantity} />}
               {kind === "practica" && (
                 <p className="mt-3 text-sm">
                   Son los mismos duelos que en{" "}
