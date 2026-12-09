@@ -292,7 +292,7 @@ def test_el_servicio_lo_activa_segun_la_configuracion(tmp_path, monkeypatch):
     config = load_config(tmp_path / "none.toml", home=tmp_path)
     service = OraqloService(config, Store(tmp_path / "o.db"))
     monkeypatch.setattr(
-        service, "_team", lambda *a: (None, type("R", (), {"model": "m"}), [], None, "m")
+        service, "_team", lambda *a: (None, type("R", (), {"model": "m"}), [], None, "m", None)
     )
     for diverse in (True, False):
         config.practice.diverse = diverse
