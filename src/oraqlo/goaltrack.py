@@ -119,6 +119,11 @@ def _goal_to_dict(g: TrackedGoal) -> dict:
     return asdict(g)
 
 
+def goals_payload(goals: list[TrackedGoal]) -> dict:
+    """Los objetivos en el formato JSON de siempre (oraqlo_goals.json)."""
+    return {"goals": [_goal_to_dict(g) for g in goals]}
+
+
 def _goal_from_dict(data: dict) -> TrackedGoal:
     return TrackedGoal(
         id=data["id"],
@@ -155,7 +160,7 @@ class GoalStore:
             self._goals[goal.id] = goal
 
     def _save(self) -> None:
-        payload = {"goals": [_goal_to_dict(g) for g in self._goals.values()]}
+        payload = goals_payload(list(self._goals.values()))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

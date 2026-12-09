@@ -39,6 +39,22 @@ def _forecast_from_dict(data: dict) -> Forecast:
     )
 
 
+def ledger_payload(ledger: CalibrationLedger) -> dict:
+    """Todo el ledger (abiertas y resueltas, con su Brier) en el formato JSON de siempre."""
+    return {
+        "open": [_forecast_to_dict(f) for f in ledger.open_forecasts],
+        "resolved": [
+            {
+                "forecast": _forecast_to_dict(r.forecast),
+                "actual_outcome": r.actual_outcome,
+                "brier": r.brier,
+                "resolved_at": r.resolved_at.isoformat(),
+            }
+            for r in ledger.resolved_forecasts
+        ],
+    }
+
+
 class JsonLedger(CalibrationLedger):
     """CalibrationLedger que persiste a un archivo JSON tras cada cambio."""
 
@@ -64,18 +80,7 @@ class JsonLedger(CalibrationLedger):
             )
 
     def _save(self) -> None:
-        payload = {
-            "open": [_forecast_to_dict(f) for f in self._open.values()],
-            "resolved": [
-                {
-                    "forecast": _forecast_to_dict(r.forecast),
-                    "actual_outcome": r.actual_outcome,
-                    "brier": r.brier,
-                    "resolved_at": r.resolved_at.isoformat(),
-                }
-                for r in self._resolved
-            ],
-        }
+        payload = ledger_payload(self)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

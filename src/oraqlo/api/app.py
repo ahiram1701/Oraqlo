@@ -8,7 +8,6 @@ llega por SSE en /api/jobs/{id}/events (reanudable con Last-Event-ID).
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
@@ -122,9 +121,6 @@ class TailscaleIn(BaseModel):
 
 class ToggleIn(BaseModel):
     enabled: bool
-
-
-LEGACY_FILES = ("oraqlo_ledger.json", "oraqlo_goals.json", "oraqlo_settings.json")
 
 
 def create_app(
@@ -870,30 +866,27 @@ def create_app(
 
     @app.post("/api/import-legacy", dependencies=[Depends(require_local)])
     def import_legacy_files(body: LegacyIn) -> dict:
-        """Importa los JSON de la versión TUI (los sube el navegador; no hay rutas)."""
+        """Importa una copia de seguridad o los JSON de la versión TUI (los sube el
+        navegador; no hay rutas). Importar dos veces no duplica nada."""
         import tempfile
 
-        from oraqlo.store.legacy import import_legacy
+        from oraqlo.store.legacy import BackupError, import_legacy, legacy_files
 
-        files = {Path(k).name: v for k, v in body.files.items()}
-        unknown = sorted(set(files) - set(LEGACY_FILES))
-        if unknown or not files:
-            raise HTTPException(
-                400,
-                f"Elige archivos {', '.join(LEGACY_FILES)} "
-                f"(recibí: {', '.join(unknown) or 'ninguno'}).",
-            )
+        try:
+            files = legacy_files(body.files)
+        except BackupError as e:
+            raise HTTPException(400, str(e)) from e
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in files.items():
-                try:
-                    json.loads(text)
-                except ValueError as e:
-                    raise HTTPException(400, f"{name} no es un JSON válido.") from e
                 (Path(tmp) / name).write_text(text, encoding="utf-8")
             try:
                 report = import_legacy(service.store.db, tmp)
             except Exception as e:
                 raise HTTPException(400, f"No pude importar: {e}") from e
+        # import_legacy escribe por su cuenta en la BD: el ledger y los objetivos en
+        # memoria se releen para que lo importado se vea sin reiniciar.
+        service.store.ledger.reload()
+        service.store.goals.reload()
         settings.set("setup.legacy_imported", True)
         return {
             "open_forecasts": report.open_forecasts,
