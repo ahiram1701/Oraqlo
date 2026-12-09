@@ -19,6 +19,10 @@ class SqliteGoalStore(GoalStore):
                 goal = _goal_from_dict(loads(row["data"]))
                 self._goals[goal.id] = goal
 
+    def reload(self) -> None:
+        """Relee la BD (tras escribir en ella por otro camino, p. ej. al importar)."""
+        self._load()
+
     def _save(self) -> None:  # escritura fila a fila en add/update/delete
         pass
 

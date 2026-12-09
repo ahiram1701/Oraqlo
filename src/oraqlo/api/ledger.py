@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import datetime
 from typing import Any, Literal
@@ -54,6 +55,26 @@ def ledger_router(service: OraqloService, runner: JobRunner) -> APIRouter:
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="oraqlo-predicciones-{stamp}.csv"'
+            },
+        )
+
+    @router.get("/api/backup.json", include_in_schema=False)
+    def backup_json() -> Response:
+        """Copia de seguridad: predicciones (con su Brier) y objetivos, en un JSON que
+        Ajustes → Importar vuelve a cargar sin duplicar."""
+        from oraqlo.store.legacy import BACKUP_PREFIX, export_backup
+
+        now = datetime.now()
+        data = export_backup(
+            service.store.ledger, service.store.goals.list_all(), now.isoformat(timespec="seconds")
+        )
+        return Response(
+            json.dumps(data, ensure_ascii=False, indent=2),
+            media_type="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{BACKUP_PREFIX}-{now.strftime("%Y-%m-%d")}.json"'
+                )
             },
         )
 
