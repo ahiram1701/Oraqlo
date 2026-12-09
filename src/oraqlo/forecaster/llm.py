@@ -15,6 +15,7 @@ Para ser más fiable que una sola respuesta del modelo:
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -84,6 +85,8 @@ _FIXED_LABELS = (
     "Estima de forma independiente. Usa EXACTAMENTE estos escenarios, con estas mismas "
     "etiquetas (ni uno más, ni uno menos): {labels}"
 )
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -194,6 +197,7 @@ class LLMForecaster(Forecaster):
         weigh: Callable[[list[str]], dict[str, float]] | None = None,
         market_share: Callable[[str], float] | None = None,
         mix_correction: Callable[[str, float], Correction | None] | None = None,
+        notices: list[str] | None = None,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -221,6 +225,8 @@ class LLMForecaster(Forecaster):
         # La corrección que el historial de la Práctica enseña para la mezcla con el
         # mercado (por plataforma y cuota). Ver memory.correction.
         self.mix_correction = mix_correction
+        # Avisos que acompañan a toda previsión (p. ej. que el comité no pudo reunirse).
+        self.notices = list(notices or [])
         # Lo que dijo cada voz en la última previsión (para registrarlo aparte).
         self.last_members: dict[str, dict[str, float]] = {}
         # Detalle de las voces extra de la última previsión (mercado, partes).
@@ -343,6 +349,7 @@ class LLMForecaster(Forecaster):
             try:
                 reference = self.reference(question)
             except Exception:  # el historial es una ayuda, no un requisito
+                log.debug("No se pudo consultar el historial parecido", exc_info=True)
                 reference = ""
         self.last_extras = {}
 
@@ -422,7 +429,7 @@ class LLMForecaster(Forecaster):
             outcomes, per_model = combine([*draws, *extra], weights or None)
             gap = 0.0
         self.last_members = per_model if len(per_model) > 1 else {}
-        notes: list[str] = []
+        notes: list[str] = [*self.notices]
         if not state.entities and not has_market:  # nada investigado ni observado: intuición
             base = pool_log_odds(bases) if bases else None
             outcomes = temper_without_data(outcomes, base)

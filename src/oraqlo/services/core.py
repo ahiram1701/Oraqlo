@@ -211,24 +211,31 @@ class OraqloService:
             "samples": self.config.forecast.samples,
         }
 
-    def _team(self, role: str, samples: int) -> tuple[Any, Any, list[Member], dict | None, str]:
-        """(proveedor, rol, miembros, pesos, modelo con que se registra la previsión)."""
+    def _team(
+        self, role: str, samples: int
+    ) -> tuple[Any, Any, list[Member], dict | None, str, str | None]:
+        """(proveedor, rol, miembros, pesos, modelo con que se registra la previsión,
+        aviso si el comité elegido no pudo reunirse)."""
         provider, r = self._role(role)
         extra = []
+        issue = None
         route = self._cloud_route(r.provider, r.model)
         names = self.committee_models(r.provider, r.model) if route else []
         if route and names:
             try:
                 via = self.registry.get(route)
-            except Exception:  # sin ese proveedor: sin comité
+            except Exception as e:  # sin ese proveedor: sin comité, pero se dice
+                log.warning("El comité de %s no se pudo reunir vía %s: %s", role, route, e)
+                issue = committee_issue(len(names), e)
                 names = []
             for model in names:
                 extra.append((via, local_cloud_name(model) if route == "ollama-local" else model))
         members = build_members((provider, r.model), extra, samples)
         models = list(dict.fromkeys(m.model for m in members))
         if len(models) < 2:
-            return provider, r, members, None, r.model
-        return provider, r, members, model_weights(self.store.ledger, models), COMMITTEE_MODEL
+            return provider, r, members, None, r.model, issue
+        weights = model_weights(self.store.ledger, models)
+        return provider, r, members, weights, COMMITTEE_MODEL, issue
 
     # ── opciones que la app puede cambiar sin tocar el toml ──────────────
 
@@ -269,7 +276,7 @@ class OraqloService:
     def _oracle(self, emit: Emit = _noop, extras: bool = True) -> LLMForecaster:
         """El Oráculo con su comité. `extras`: mercado, estimación por partes y clase
         de referencia (según las opciones). La Práctica no pasa por aquí: es a ciegas."""
-        provider, r, members, weights, source_model = self._team(
+        provider, r, members, weights, source_model, issue = self._team(
             "oraculo", self.config.forecast.samples
         )
         advice, recal = self._learned(source_model)
@@ -302,6 +309,7 @@ class OraqloService:
             weigh=lambda names: model_weights(ledger, names),
             market_share=lambda platform: market_share(ledger, platform),
             mix_correction=lambda platform, share: mix_correction(ledger, platform, share),
+            notices=[issue] if issue else [],
         )
 
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:
@@ -989,7 +997,7 @@ class OraqloService:
         clarify: dict | None = None,
     ) -> dict:
         brief = self.gather("goal", goal, horizon_days, research, emit, ask_user, clarify)
-        provider, r, members, weights, source_model = self._team(
+        provider, r, members, weights, source_model, _issue = self._team(
             "estratega", self.config.forecast.samples
         )
         advice, recal = self._learned(source_model)
@@ -1064,7 +1072,7 @@ class OraqloService:
         from oraqlo.manifold import ManifoldPractice
         from oraqlo.polymarket import PolymarketClient
 
-        provider, r, members, weights, _source = self._team(
+        provider, r, members, weights, _source, _issue = self._team(
             "practica", self.config.forecast.samples
         )
         web = OllamaWebClient()
@@ -1551,6 +1559,15 @@ class OraqloService:
 
     def report_filename(self, run: dict) -> str:
         return f"{run['created_at'][:10]}-{slugify(run['title'])}.md"
+
+
+def committee_issue(count: int, error: Exception) -> str:
+    """La nota que acompaña a una previsión cuyo comité no pudo reunirse."""
+    voices = "1 modelo" if count == 1 else f"{count} modelos"
+    return (
+        f"El comité ({voices}) no estuvo disponible ({error}): esta previsión la hizo "
+        "un solo modelo y puede estar menos calibrada."
+    )
 
 
 def _voices_json(oracle: LLMForecaster) -> dict:

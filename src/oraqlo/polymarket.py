@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from oraqlo.net import get_json
+
+log = logging.getLogger(__name__)
 
 GAMMA_HOST = "https://gamma-api.polymarket.com"
 
@@ -181,7 +184,8 @@ class PolymarketClient:
             for item in data:
                 try:
                     market = _parse_market(item)
-                except PolymarketError:
+                except PolymarketError as e:
+                    log.debug("Mercado ilegible, se salta: %s", e)
                     continue
                 if market.id in exclude:
                     continue
@@ -216,7 +220,8 @@ class PolymarketClient:
             for item in (event or {}).get("markets") or []:
                 try:
                     market = _parse_market(item)
-                except PolymarketError:
+                except PolymarketError as e:
+                    log.debug("Mercado ilegible, se salta: %s", e)
                     continue
                 if market.outcomes and not market.closed and not market.resolved:
                     if not market.raw.get("description") and event.get("description"):
@@ -244,7 +249,8 @@ class PolymarketClient:
             for item in data:
                 try:
                     market = _parse_market(item)
-                except PolymarketError:
+                except PolymarketError as e:
+                    log.debug("Mercado ilegible, se salta: %s", e)
                     continue
                 found[market.id] = market
         return found
