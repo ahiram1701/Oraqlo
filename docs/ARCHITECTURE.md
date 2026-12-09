@@ -94,6 +94,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
 - **`api/app.py`** (FastAPI):
   - REST + SSE.
+  - `app.py` monta la app: sistema, ajustes, proveedores, red, updates y tareas de arranque. Cada dominio tiene su router: `cases.py` (preguntar, casos, informes), `jobs.py` (trabajos y SSE), `ledger.py` (predicciones, vigilancia, opciones, calibración), `goals.py`, `push.py` y `practice.py`. Lo que comparten está en `common.py`.
   - Sirve la app compilada (SPA) desde `api/static/`, que viaja dentro del wheel.
   - Autenticación en **`api/auth.py`**: acepta solo localhost sin proxy o la identidad `Tailscale-User-Login` (con allowlist opcional). Rechaza el tráfico de Funnel ([ADR 0002](decisions/0002-web-tailscale.md)).
 - **`web/`**: React 19 + TypeScript + Tailwind + TanStack Query, mobile-first. Es una PWA con un service worker propio para la precaché y las notificaciones push.
