@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.24.0](https://github.com/ahiram1701/Oraqlo/compare/v0.23.0...v0.24.0) (2026-12-09)
+
+
+### Novedades
+
+* copia de seguridad de tus predicciones y objetivos ([#125](https://github.com/ahiram1701/Oraqlo/issues/125)) ([9cdbb06](https://github.com/ahiram1701/Oraqlo/commit/9cdbb063c457aea2c75b7ab84a5222d8a821778a))
+* las preguntas de cantidad también se puntúan por lo cerca que se quedan ([#124](https://github.com/ahiram1701/Oraqlo/issues/124)) ([5ef2d46](https://github.com/ahiram1701/Oraqlo/commit/5ef2d46f3379ca827c07eb176c9b2969e0ef1e37))
+
+
+### Correcciones
+
+* si el comité no puede reunirse, la previsión lo dice ([#119](https://github.com/ahiram1701/Oraqlo/issues/119)) ([9c9d469](https://github.com/ahiram1701/Oraqlo/commit/9c9d469fb4f750126d14acd7f12de5c73ad69efb))
+
+
+### Refactorización
+
+* cada dominio de la API en su propio router ([#121](https://github.com/ahiram1701/Oraqlo/issues/121)) ([e1c46c4](https://github.com/ahiram1701/Oraqlo/commit/e1c46c426d86243d87826890d1ec776c531d81fe))
+* la vigilancia y las predicciones guardadas salen de core.py ([#122](https://github.com/ahiram1701/Oraqlo/issues/122)) ([775d53b](https://github.com/ahiram1701/Oraqlo/commit/775d53b47ce9f64ad850a331ca0f0d0efb3f037a))
+
 ## [0.23.0](https://github.com/ahiram1701/Oraqlo/compare/v0.22.0...v0.23.0) (2026-12-04)
 
 
