@@ -305,3 +305,61 @@ def test_sin_clave_de_busqueda_el_job_avisa_con_codigo(env):
             "code": "no_websearch_key",
         },
     ) in events
+
+
+def test_copia_de_seguridad_ida_y_vuelta(env, tmp_path):
+    from oraqlo.goaltrack import TrackedGoal
+    from oraqlo.services.core import OraqloService
+    from oraqlo.store import Store
+    from test_config_store import _forecast
+
+    client, service, *_ = env
+    ledger = service.store.ledger
+    ledger.record(_forecast("abierta"))
+    ledger.record(_forecast("resuelta"))
+    ledger.resolve("resuelta", "Sí")
+    brier = ledger.resolved_forecasts[0].brier
+    service.store.goals.add(
+        TrackedGoal(
+            id="g1",
+            goal="Correr 10 km",
+            created_at="2026-12-01",
+            deadline="2027-03-01",
+            summary="plan",
+            steps=[],
+            milestones=[],
+        )
+    )
+
+    r = client.get("/api/backup.json")
+    assert r.status_code == 200
+    name = r.headers["content-disposition"].split('filename="')[1].rstrip('"')
+    assert name.startswith("oraqlo_backup-") and name.endswith(".json")
+    backup = r.json()
+    assert backup["format"] == "oraqlo-backup"
+    assert "oraqlo_settings.json" not in backup  # los ajustes guardan claves: no salen
+
+    # Otro Oraqlo vacío la carga tal cual, con el Brier de siempre y sin duplicar.
+    other = OraqloService(service.config, Store(tmp_path / "otro.db"))
+    from oraqlo.api.app import create_app
+    from oraqlo.services.network import TailscaleServe
+
+    app = create_app(other, background=False, tailscale=TailscaleServe(exe=""))
+    with TestClient(app) as fresh:
+        files = {f"{name[:-5]} (1).json": r.text}  # el navegador la renombró
+        first = fresh.post("/api/import-legacy", json={"files": files})
+        assert first.status_code == 200, first.text
+        assert first.json() == {
+            "open_forecasts": 1,
+            "resolved_forecasts": 1,
+            "goals": 1,
+            "settings": 0,
+        }
+        again = fresh.post("/api/import-legacy", json={"files": files}).json()
+        assert again["open_forecasts"] == again["resolved_forecasts"] == again["goals"] == 0
+    assert [f.id for f in other.store.ledger.open_forecasts] == ["abierta"]
+    assert other.store.ledger.resolved_forecasts[0].brier == brier
+    assert other.store.goals.get("g1").goal == "Correr 10 km"
+
+    bad = client.post("/api/import-legacy", json={"files": {"oraqlo_backup.json": "{}"}})
+    assert bad.status_code == 400 and "copia de seguridad" in bad.json()["detail"]

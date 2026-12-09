@@ -197,10 +197,19 @@ export function ImportCard({ compact = false }: { compact?: boolean }) {
   const local = setup.data?.local ?? false;
   const body = (
     <>
+      {!compact && (
+        <p className="mb-3 text-sm text-muted">
+          Guarda tus predicciones (con su puntuación) y tus objetivos en un archivo.{" "}
+          <a href="/api/backup.json" download className="text-accent underline">
+            Descargar copia de seguridad
+          </a>
+          . No incluye tus claves ni ajustes.
+        </p>
+      )}
       <p className="mb-3 text-sm text-muted">
-        ¿Usabas la versión anterior de Oraqlo (la de terminal)? Elige sus archivos <code>oraqlo_ledger.json</code>,{" "}
-        <code>oraqlo_goals.json</code> y <code>oraqlo_settings.json</code> para conservar tu historial y tus objetivos.
-        Importar dos veces no duplica nada.
+        Para restaurar, elige esa copia (<code>oraqlo_backup-….json</code>). Si usabas la versión anterior de Oraqlo (la de
+        terminal), elige sus archivos <code>oraqlo_ledger.json</code>, <code>oraqlo_goals.json</code> y{" "}
+        <code>oraqlo_settings.json</code>. Importar dos veces no duplica nada.
       </p>
       <input
         ref={input}
@@ -224,7 +233,7 @@ export function ImportCard({ compact = false }: { compact?: boolean }) {
   if (compact) return body;
   return (
     <Card>
-      <SectionTitle>Importar historial antiguo</SectionTitle>
+      <SectionTitle>Copia de seguridad</SectionTitle>
       {body}
     </Card>
   );
