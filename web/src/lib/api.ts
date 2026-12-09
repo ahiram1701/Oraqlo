@@ -167,6 +167,9 @@ export interface Calibration {
     brier: number;
     resolved_at: string;
   }[];
+  /** Preguntas de cantidad puntuadas con el RPS, que cuenta lo cerca que se quedó del
+   *  intervalo que salió (el Brier no). `brier_skill`: esas mismas, con el Brier. */
+  quantity?: { n: number; rps: number; chance: number; skill: number | null; brier_skill: number | null } | null;
   /** Corrección aprendida por modelo: p' ∝ p^a (a < 1 suaviza, a > 1 concentra). */
   recalibration?: {
     model: string;

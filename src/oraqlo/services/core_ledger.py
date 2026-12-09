@@ -295,6 +295,8 @@ class LedgerMixin:
                 ),
             },
             **card,
+            # Las de cantidad, también con el RPS: cuánto se quedan cerca del intervalo.
+            "quantity": scorecard.quantity_score(items),
             # Corrección aprendida por modelo de IA (se aplica a las previsiones nuevas).
             "recalibration": [
                 {"model": m, **rc.as_dict()} for m, rc in recalibration.by_model(ledger).items()

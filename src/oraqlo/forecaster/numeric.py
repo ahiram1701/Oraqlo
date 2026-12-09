@@ -5,6 +5,10 @@ probabilidad entre intervalos contiguos que cubren todo («menos de 10», «entr
 20», «20 o más»). Así la previsión se puntúa con el mismo Brier que las demás, sin
 cambiar el ledger. Los límites viajan en un supuesto con formato fijo (como la nota
 de recalibración), de modo que al resolver basta con escribir el número que salió.
+
+El Brier no sabe que los intervalos van en orden: quedarse en el de al lado puntúa
+igual que irse al otro extremo. Por eso, además, se mide el RPS (`rps`), la forma
+por intervalos del CRPS, que sí premia quedarse cerca (ver ADR 0007).
 """
 
 from __future__ import annotations
@@ -98,3 +102,27 @@ def parse_number(text: str) -> float | None:
     except ValueError:
         return None
     return number if math.isfinite(number) else None
+
+
+def rps(outcomes: dict[str, float], bins: Bins, actual: str) -> float:
+    """Ranked Probability Score de una previsión por intervalos: la forma discreta del
+    CRPS. Compara la probabilidad acumulada con la del resultado, intervalo a
+    intervalo y en orden, y la normaliza a [0, 1] (0 = todo en el intervalo correcto).
+
+    A diferencia del Brier, cuenta la distancia: quedarse en el intervalo de al lado
+    cuesta menos que irse al otro extremo."""
+    labels = list(bins)
+    if actual not in bins or len(labels) < 2:
+        raise ValueError(f"{actual!r} no es uno de los intervalos")
+    total = sum(max(0.0, outcomes.get(label, 0.0)) for label in labels) or 1.0
+    forecast = observed = score = 0.0
+    for label in labels[:-1]:  # la última acumulada siempre es 1 en los dos
+        forecast += max(0.0, outcomes.get(label, 0.0)) / total
+        observed += 1.0 if label == actual else 0.0
+        score += (forecast - observed) ** 2
+    return score / (len(labels) - 1)
+
+
+def chance_rps(bins: Bins, actual: str) -> float:
+    """El RPS de repartir por igual entre los intervalos: la referencia del azar."""
+    return rps(dict.fromkeys(bins, 1.0), bins, actual)

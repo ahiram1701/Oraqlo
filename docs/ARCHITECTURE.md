@@ -137,4 +137,4 @@ Ver [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 - **Actuar en el mundo real:** Oraqlo recomienda y prevé; un humano decide.
 - **MCTS con presupuesto:** queda pendiente para árboles grandes. Hoy hay expectimax exacto y Monte Carlo.
-- **Puntuar previsiones de intervalo continuas (CRPS):** las preguntas de cantidad se reparten en intervalos y se puntúan con Brier. El `QuantForecaster` con umbral da una binaria resoluble.
+- **CRPS continuo:** las preguntas de cantidad se reparten en intervalos y se puntúan con Brier y, en Calibración, también con RPS, que es su forma por intervalos ([ADR 0007](decisions/0007-rps-para-cantidades.md)). El CRPS completo necesitaría guardar el valor exacto al resolver. El `QuantForecaster` con umbral da una binaria resoluble.
