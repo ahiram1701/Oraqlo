@@ -145,6 +145,36 @@ def select(
     return out
 
 
+def quantity_score(items: list[ResolvedForecast]) -> dict | None:
+    """Las previsiones de cantidad, puntuadas con el RPS (ver forecaster.numeric.rps):
+    cuánto se acercan al intervalo que salió. None si no hay ninguna resuelta."""
+    from oraqlo.forecaster.numeric import bins_of, chance_rps, rps
+
+    scored = []
+    for r in items:
+        spec = bins_of(r.forecast)
+        if spec is None or r.actual_outcome not in spec[1]:
+            continue
+        bins = spec[1]
+        outcomes = r.forecast.distribution.outcomes
+        scored.append(
+            (rps(outcomes, bins, r.actual_outcome), chance_rps(bins, r.actual_outcome), r)
+        )
+    if not scored:
+        return None
+    n = len(scored)
+    score = sum(s for s, _c, _r in scored) / n
+    chance = sum(c for _s, c, _r in scored) / n
+    return {
+        "n": n,
+        "rps": score,
+        "chance": chance,
+        "skill": 1 - score / chance if chance else None,
+        # El Brier de esas mismas, para ver cuánto cambia la nota al contar la distancia.
+        "brier_skill": _stats([r for _s, _c, r in scored])["skill"],
+    }
+
+
 def scorecard(
     items: list[ResolvedForecast],
     bins: int = 10,

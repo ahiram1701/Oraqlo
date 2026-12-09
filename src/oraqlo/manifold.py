@@ -10,6 +10,7 @@ MKT/CANCEL: anulada); una de varias opciones que suman 1, el id de la respuesta 
 
 from __future__ import annotations
 
+import logging
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,6 +18,8 @@ from datetime import UTC, datetime
 from oraqlo.blind import MENTION
 from oraqlo.forecaster.markets import MANIFOLD_HOST, MIN_MANIFOLD_BETTORS, MarketError, _get_json
 from oraqlo.polymarket import DECIDED_PRICE, Market
+
+log = logging.getLogger(__name__)
 
 PREFIX = "manifold:"
 MAX_OPTIONS = 8
@@ -151,7 +154,8 @@ class ManifoldPractice:
         for mid in market_ids[:MAX_CHECKS]:
             try:
                 market = _parse(self._full(mid.removeprefix(PREFIX)))
-            except MarketError:
+            except MarketError as e:
+                log.debug("Mercado ilegible, se salta: %s", e)
                 continue
             if market is not None:
                 found[mid] = market

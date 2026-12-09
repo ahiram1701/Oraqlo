@@ -8,37 +8,37 @@ llega por SSE en /api/jobs/{id}/events (reanudable con Last-Event-ID).
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import timedelta
 from html import escape
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
-    Response,
-    StreamingResponse,
 )
 from pydantic import BaseModel, Field
 
 from oraqlo import __version__, windows_handover
 from oraqlo.api.auth import AuthError, check_request, identify
+from oraqlo.api.cases import cases_router
+from oraqlo.api.common import _message, require_local
+from oraqlo.api.goals import goals_router
+from oraqlo.api.jobs import jobs_router
+from oraqlo.api.ledger import ledger_router
 from oraqlo.api.practice import practice_router
-from oraqlo.casefile import CaseError, case_to_dict, parse_case, template_json
-from oraqlo.goaltrack import MILESTONE_STATUSES, GoalTracker, GoalTrackError
+from oraqlo.api.push import push_router
 from oraqlo.services.core import OraqloService
 from oraqlo.services.doctor import probe_model, probe_provider, probe_web_search, run_checks
-from oraqlo.services.jobs import TERMINAL, JobRunner
+from oraqlo.services.jobs import JobRunner
 from oraqlo.services.network import (
     HTTPS_PORT,
     MAX_PORT,
@@ -54,9 +54,7 @@ from oraqlo.services.notify import DesktopNotifier
 from oraqlo.services.notify import supported as notify_supported
 from oraqlo.services.push import PushService, job_notification, practice_alert
 from oraqlo.services.scheduler import PeriodicTask, Scheduler
-from oraqlo.services.serialize import forecast_json, goal_json, ledger_to_csv, resolved_json
 from oraqlo.services.userconfig import ConfigError, apply_changes, set_secret, toml_roles
-from oraqlo.store.db import dumps, loads
 from oraqlo.updater import UpdateError, Updater, is_managed, is_newer, refresh_launcher
 
 log = logging.getLogger(__name__)
@@ -70,86 +68,11 @@ class ModelTestIn(BaseModel):
     model: str | None = Field(None, max_length=200)
 
 
-class AskIn(BaseModel):
-    question: str = Field(min_length=3, max_length=2000)
-    mode: Literal["forecast", "full", "goal"] = "forecast"
-    horizon_days: int = Field(90, ge=1, le=3650)
-    research: bool = True
-
-
-class AnswerIn(BaseModel):
-    """Respuestas a las preguntas de un análisis en pausa; None = continuar sin responder."""
-
-    answers: dict[str, Annotated[str, Field(max_length=2000)]] | None = Field(None, max_length=20)
-
-
-class CaseRunIn(BaseModel):
-    case: dict[str, Any]
-    research: bool = False
-
-
-class CaseSaveIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    case: dict[str, Any]
-
-
-class ResolveIn(BaseModel):
-    outcome: str = Field(min_length=1)
-
-
-class CheckinIn(BaseModel):
-    note: str = Field(min_length=1, max_length=2000)
-
-
-class MilestoneIn(BaseModel):
-    status: str
-
-
-class GoalEditIn(BaseModel):
-    goal: str | None = Field(None, min_length=1, max_length=500)
-    deadline: str | None = None  # AAAA-MM-DD
-
-
-class MilestoneEditIn(BaseModel):
-    text: str | None = Field(None, min_length=1, max_length=300)
-    target_date: str | None = None  # AAAA-MM-DD
-    status: str | None = None
-
-
-class CloseIn(BaseModel):
-    achieved: bool
-
-
-class PushSubIn(BaseModel):
-    endpoint: str
-    keys: dict[str, str]
-    expirationTime: float | None = None
-
-
-class EndpointIn(BaseModel):
-    endpoint: str
-
-
 class CustomProviderIn(BaseModel):
     type: Literal["openai", "anthropic", "ollama"] = "openai"
     base_url: str | None = Field(None, max_length=500)
     # None: se deja la clave que hubiera; "": sin clave (p. ej. un servidor local).
     key: str | None = Field(None, max_length=1000)
-
-
-class OptionsIn(BaseModel):
-    markets: bool | None = None
-    decompose: bool | None = None
-    reference: bool | None = None
-    watch: bool | None = None
-    watch_interval_hours: float | None = Field(None, ge=1, le=24 * 30)
-    watch_daily_budget: int | None = Field(None, ge=0, le=100)
-    watch_alert_points: float | None = Field(None, ge=1, le=100)
-    propose_results: bool | None = None
-
-
-class WatchIn(BaseModel):
-    enabled: bool
 
 
 # ── fábrica ──────────────────────────────────────────────────────────────
@@ -198,23 +121,6 @@ class TailscaleIn(BaseModel):
 
 class ToggleIn(BaseModel):
     enabled: bool
-
-
-LEGACY_FILES = ("oraqlo_ledger.json", "oraqlo_goals.json", "oraqlo_settings.json")
-LOCAL_ONLY = (
-    "Esto solo se puede cambiar desde el PC donde corre Oraqlo. Ábrelo allí desde el menú Inicio."
-)
-
-
-def _message(e: Exception) -> str:
-    """Texto de un error para el usuario: str(KeyError) añade comillas de más."""
-    return str(e.args[0]) if e.args else str(e)
-
-
-def require_local(request: Request) -> None:
-    """Claves y ajustes del sistema: solo desde el propio PC, nunca por la tailnet."""
-    if request.state.identity.via != "local":
-        raise HTTPException(403, LOCAL_ONLY)
 
 
 def create_app(
@@ -574,12 +480,6 @@ def create_app(
         except AuthError as e:
             return JSONResponse({"detail": e.detail}, status_code=e.status)
         return await call_next(request)
-
-    def job_or_404(job_id: str) -> dict:
-        job = runner.get(job_id)
-        if job is None:
-            raise HTTPException(404, "Job no encontrado")
-        return job
 
     # ── sistema ───────────────────────────────────────────────────────────
 
@@ -966,30 +866,27 @@ def create_app(
 
     @app.post("/api/import-legacy", dependencies=[Depends(require_local)])
     def import_legacy_files(body: LegacyIn) -> dict:
-        """Importa los JSON de la versión TUI (los sube el navegador; no hay rutas)."""
+        """Importa una copia de seguridad o los JSON de la versión TUI (los sube el
+        navegador; no hay rutas). Importar dos veces no duplica nada."""
         import tempfile
 
-        from oraqlo.store.legacy import import_legacy
+        from oraqlo.store.legacy import BackupError, import_legacy, legacy_files
 
-        files = {Path(k).name: v for k, v in body.files.items()}
-        unknown = sorted(set(files) - set(LEGACY_FILES))
-        if unknown or not files:
-            raise HTTPException(
-                400,
-                f"Elige archivos {', '.join(LEGACY_FILES)} "
-                f"(recibí: {', '.join(unknown) or 'ninguno'}).",
-            )
+        try:
+            files = legacy_files(body.files)
+        except BackupError as e:
+            raise HTTPException(400, str(e)) from e
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in files.items():
-                try:
-                    json.loads(text)
-                except ValueError as e:
-                    raise HTTPException(400, f"{name} no es un JSON válido.") from e
                 (Path(tmp) / name).write_text(text, encoding="utf-8")
             try:
                 report = import_legacy(service.store.db, tmp)
             except Exception as e:
                 raise HTTPException(400, f"No pude importar: {e}") from e
+        # import_legacy escribe por su cuenta en la BD: el ledger y los objetivos en
+        # memoria se releen para que lo importado se vea sin reiniciar.
+        service.store.ledger.reload()
+        service.store.goals.reload()
         settings.set("setup.legacy_imported", True)
         return {
             "open_forecasts": report.open_forecasts,
@@ -998,415 +895,13 @@ def create_app(
             "settings": report.settings,
         }
 
-    # ── preguntar / casos ─────────────────────────────────────────────────
+    # ── dominios con router propio ────────────────────────────────────────
 
-    @app.post("/api/ask", status_code=202)
-    def ask(body: AskIn) -> dict:
-        params = {
-            "question" if body.mode != "goal" else "goal": body.question,
-            "horizon_days": body.horizon_days,
-            "research": body.research,
-            "ask_user": True,  # si internet no basta, pausa y te pregunta
-        }
-        return {"job_id": runner.submit(body.mode, params)}
-
-    @app.get("/api/cases/template")
-    def case_template() -> dict:
-        return json.loads(template_json())
-
-    @app.post("/api/cases/validate")
-    def case_validate(body: CaseRunIn) -> dict:
-        try:
-            return {"ok": True, "case": case_to_dict(parse_case(body.case))}
-        except CaseError as e:
-            return {"ok": False, "error": str(e)}
-
-    @app.post("/api/cases/run", status_code=202)
-    def case_run(body: CaseRunIn) -> dict:
-        try:
-            parse_case(body.case)
-        except CaseError as e:
-            raise HTTPException(422, str(e)) from e
-        return {"job_id": runner.submit("case", {"case": body.case, "research": body.research})}
-
-    @app.get("/api/cases")
-    def cases_list() -> list[dict]:
-        rows = service.store.db.query(
-            "SELECT id, name, updated_at FROM cases ORDER BY updated_at DESC"
-        )
-        return [dict(r) for r in rows]
-
-    @app.get("/api/cases/{case_id}")
-    def cases_get(case_id: str) -> dict:
-        rows = service.store.db.query("SELECT * FROM cases WHERE id = ?", (case_id,))
-        if not rows:
-            raise HTTPException(404, "Caso no encontrado")
-        return {**dict(rows[0]), "data": loads(rows[0]["data"])}
-
-    @app.put("/api/cases/{case_id}")
-    def cases_put(case_id: str, body: CaseSaveIn) -> dict:
-        try:
-            parse_case(body.case)
-        except CaseError as e:
-            raise HTTPException(422, str(e)) from e
-        with service.store.db.tx() as conn:
-            conn.execute(
-                "INSERT INTO cases (id, name, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE "
-                "SET name = excluded.name, data = excluded.data, updated_at = datetime('now')",
-                (case_id, body.name, dumps(body.case)),
-            )
-        return {"id": case_id}
-
-    @app.delete("/api/cases/{case_id}", status_code=204)
-    def cases_delete(case_id: str) -> None:
-        with service.store.db.tx() as conn:
-            conn.execute("DELETE FROM cases WHERE id = ?", (case_id,))
-
-    # ── jobs + SSE ────────────────────────────────────────────────────────
-
-    @app.get("/api/jobs")
-    def jobs_list(limit: int = Query(30, ge=1, le=500), kind: str | None = None) -> list[dict]:
-        return runner.list(limit=limit, kind=kind)
-
-    @app.get("/api/jobs/{job_id}")
-    def jobs_get(job_id: str) -> dict:
-        return job_or_404(job_id)
-
-    @app.post("/api/jobs/{job_id}/cancel")
-    def jobs_cancel(job_id: str) -> dict:
-        job = runner.cancel(job_id)
-        if job is None:
-            raise HTTPException(404, "Trabajo no encontrado")
-        return job
-
-    @app.post("/api/jobs/{job_id}/retry", status_code=202)
-    def jobs_retry(job_id: str) -> dict:
-        job_or_404(job_id)
-        new_id = runner.retry(job_id)
-        if new_id is None:
-            raise HTTPException(409, "Solo se puede reintentar un trabajo que falló o se canceló.")
-        return {"job_id": new_id}
-
-    @app.post("/api/jobs/{job_id}/answer", status_code=202)
-    def jobs_answer(job_id: str, body: AnswerIn) -> dict:
-        try:
-            return {"job_id": runner.answer(job_id, body.answers)}
-        except LookupError as e:
-            raise HTTPException(404, "Trabajo no encontrado") from e
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from e
-
-    @app.get("/api/jobs/{job_id}/events")
-    async def jobs_events(job_id: str, request: Request, after: int = 0) -> StreamingResponse:
-        # Fuera del bucle de eventos: espera al cerrojo de la BD (p. ej. durante un backup).
-        await asyncio.to_thread(job_or_404, job_id)
-        last_id = request.headers.get("last-event-id")
-        cursor = int(last_id) if last_id and last_id.isdigit() else after
-
-        async def stream() -> AsyncIterator[str]:
-            nonlocal cursor
-            yield "retry: 3000\n\n"
-            idle = 0.0
-            while True:
-                if await request.is_disconnected():
-                    return
-                # SQLite es síncrono (y comparte cerrojo con los backups): fuera del
-                # bucle de eventos, para no congelar las demás peticiones.
-                events = await asyncio.to_thread(runner.events, job_id, cursor)
-                for ev in events:
-                    cursor = ev["seq"]
-                    payload = json.dumps(ev["data"], ensure_ascii=False)
-                    # "error" es el evento nativo de EventSource (cortes): se renombra.
-                    kind = "job_error" if ev["type"] == "error" else ev["type"]
-                    yield f"id: {ev['seq']}\nevent: {kind}\ndata: {payload}\n\n"
-                job = await asyncio.to_thread(runner.get, job_id) or {}
-                pending = await asyncio.to_thread(runner.events, job_id, cursor)
-                if job.get("status") in TERMINAL and not pending:
-                    final = {
-                        "status": job["status"],
-                        "error": job.get("error"),
-                        "run_id": job.get("run_id"),
-                    }
-                    yield f"event: end\ndata: {json.dumps(final, ensure_ascii=False)}\n\n"
-                    return
-                if events:
-                    idle = 0.0
-                else:
-                    idle += 0.4
-                    if idle >= 15:
-                        idle = 0.0
-                        yield ": keepalive\n\n"
-                await asyncio.sleep(0.4)
-
-        return StreamingResponse(
-            stream(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
-    # ── runs / informes ───────────────────────────────────────────────────
-
-    @app.get("/api/runs")
-    def runs_list(limit: int = Query(50, ge=1, le=2000)) -> list[dict]:
-        rows = service.store.db.query(
-            "SELECT id, kind, title, created_at FROM runs ORDER BY created_at DESC LIMIT ?",
-            (limit,),
-        )
-        return [dict(r) for r in rows]
-
-    def run_or_404(run_id: str) -> dict:
-        rows = service.store.db.query("SELECT * FROM runs WHERE id = ?", (run_id,))
-        if not rows:
-            raise HTTPException(404, "Ejecución no encontrada")
-        return {**dict(rows[0]), "data": loads(rows[0]["data"])}
-
-    @app.get("/api/runs/{run_id}")
-    def runs_get(run_id: str) -> dict:
-        return run_or_404(run_id)
-
-    @app.get("/api/runs/{run_id}/report.md")
-    def runs_report(run_id: str) -> PlainTextResponse:
-        run = run_or_404(run_id)
-        filename = service.report_filename(run)
-        return PlainTextResponse(
-            run["data"].get("markdown", ""),
-            media_type="text/markdown; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
-
-    # ── ledger / calibración ──────────────────────────────────────────────
-
-    @app.get("/api/ledger")
-    def ledger() -> dict:
-        return service.ledger_view()
-
-    @app.get("/api/ledger/overdue")
-    def ledger_overdue() -> dict:
-        return {"count": len(service.overdue_forecasts())}
-
-    @app.get("/api/ledger.csv", include_in_schema=False)
-    def ledger_csv() -> Response:
-        stamp = datetime.now().strftime("%Y-%m-%d")
-        return Response(
-            ledger_to_csv(service.store.ledger),
-            media_type="text/csv; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="oraqlo-predicciones-{stamp}.csv"'
-            },
-        )
-
-    @app.get("/api/ledger/{forecast_id}")
-    def ledger_detail(forecast_id: str) -> dict:
-        """Una predicción completa (con sus supuestos), abierta o resuelta."""
-        ledger = service.store.ledger
-        for f in ledger.open_forecasts:
-            if f.id == forecast_id:
-                return {**forecast_json(f), "status": "open"}
-        for r in ledger.resolved_forecasts:
-            if r.forecast.id == forecast_id:
-                return {**resolved_json(r), "status": "resolved"}
-        raise HTTPException(404, f"No hay una predicción con id {forecast_id}")
-
-    @app.post("/api/ledger/{forecast_id}/resolve")
-    def ledger_resolve(forecast_id: str, body: ResolveIn) -> dict:
-        try:
-            return {"resolved": service.resolve(forecast_id, body.outcome)}
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-        except ValueError as e:
-            raise HTTPException(422, str(e)) from e
-
-    @app.post("/api/ledger/{forecast_id}/proposal/reject", status_code=204)
-    def ledger_reject_proposal(forecast_id: str) -> None:
-        try:
-            service.reject_proposal(forecast_id)
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-
-    @app.delete("/api/ledger/open/{forecast_id}", status_code=204)
-    def ledger_discard(forecast_id: str) -> None:
-        try:
-            service.discard(forecast_id)
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-
-    @app.delete("/api/ledger/resolved/{forecast_id}", status_code=204)
-    def ledger_delete_resolved(forecast_id: str) -> None:
-        try:
-            service.delete_resolved(forecast_id)
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-
-    @app.put("/api/ledger/{forecast_id}/watch")
-    def ledger_watch(forecast_id: str, body: WatchIn) -> dict | None:
-        try:
-            return service.set_watch(forecast_id, body.enabled)
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from e
-
-    @app.post("/api/watch/run", status_code=202)
-    def watch_run() -> dict:
-        if runner.active("watch"):
-            raise HTTPException(409, "Ya hay una revisión de vigilancia en curso.")
-        if not service.watch_due():
-            raise HTTPException(
-                409, "Ahora no toca revisar nada (o se acabó el presupuesto de hoy)."
-            )
-        job_id = runner.submit_unique("watch", {})
-        if job_id is None:
-            raise HTTPException(409, "Ya hay una revisión de vigilancia en curso.")
-        return {"job_id": job_id}
-
-    @app.get("/api/options")
-    def options_get() -> dict:
-        return service.options()
-
-    @app.put("/api/options", dependencies=[Depends(require_local)])
-    def options_put(body: OptionsIn) -> dict:
-        return service.set_options(body.model_dump(exclude_none=True))
-
-    @app.get("/api/calibration")
-    def calibration(
-        kind: Literal["prevision", "objetivo", "panel", "practica"] | None = None,
-        model: str | None = None,
-        days: int | None = Query(None, ge=1, le=36500),
-    ) -> dict:
-        return service.calibration(kind=kind, model=model or None, days=days)
-
-    evaluate_lock = threading.Lock()
-    evaluate_cache: dict[str, Any] = {}
-
-    @app.get("/api/evaluate")
-    def evaluate_view() -> dict:
-        from oraqlo.evaluate import evaluate
-
-        # Caro con mucho historial: solo se recalcula cuando el ledger cambia, y una vez
-        # aunque lo pidan a la vez el celular y el PC.
-        ledger = service.store.ledger
-        with evaluate_lock:
-            key = (id(ledger), ledger.version)
-            if evaluate_cache.get("key") != key:
-                evaluate_cache.update(key=key, value=evaluate(ledger))
-            return evaluate_cache["value"]
-
-    # ── objetivos ─────────────────────────────────────────────────────────
-
-    def tracker() -> GoalTracker:
-        return GoalTracker(service.store.goals, service.store.ledger)
-
-    def goal_or_404(goal_id: str):
-        try:
-            return service.store.goals.get(goal_id)
-        except KeyError as e:
-            raise HTTPException(404, _message(e)) from e
-
-    @app.get("/api/goals")
-    def goals_list() -> list[dict]:
-        return [goal_json(g) for g in reversed(service.store.goals.list_all())]
-
-    @app.get("/api/goals/{goal_id}")
-    def goals_get(goal_id: str) -> dict:
-        return goal_json(goal_or_404(goal_id))
-
-    @app.post("/api/goals/{goal_id}/checkin", status_code=202)
-    def goals_checkin(goal_id: str, body: CheckinIn) -> dict:
-        goal_or_404(goal_id)
-        return {"job_id": runner.submit("checkin", {"goal_id": goal_id, "note": body.note})}
-
-    @app.post("/api/goals/{goal_id}/replan", status_code=202)
-    def goals_replan(goal_id: str) -> dict:
-        goal_or_404(goal_id)
-        return {"job_id": runner.submit("replan", {"goal_id": goal_id})}
-
-    @app.put("/api/goals/{goal_id}/milestones/{index}")
-    def goals_milestone(goal_id: str, index: int, body: MilestoneIn) -> dict:
-        goal_or_404(goal_id)
-        if body.status not in MILESTONE_STATUSES:
-            raise HTTPException(422, f"Estado inválido; válidos: {MILESTONE_STATUSES}")
-        try:
-            tracker().set_milestone(goal_id, index, body.status)
-        except (GoalTrackError, IndexError, ValueError) as e:
-            raise HTTPException(422, str(e)) from e
-        return goal_json(service.store.goals.get(goal_id))
-
-    @app.patch("/api/goals/{goal_id}")
-    def goals_edit(goal_id: str, body: GoalEditIn) -> dict:
-        goal_or_404(goal_id)
-        try:
-            tracker().edit(goal_id, goal=body.goal, deadline=body.deadline)
-            if body.deadline is not None:
-                service.sync_goal_watch(goal_id)
-        except GoalTrackError as e:
-            raise HTTPException(422, str(e)) from e
-        return goal_json(service.store.goals.get(goal_id))
-
-    @app.patch("/api/goals/{goal_id}/milestones/{index}")
-    def goals_milestone_edit(goal_id: str, index: int, body: MilestoneEditIn) -> dict:
-        goal_or_404(goal_id)
-        try:
-            if body.text is not None or body.target_date is not None:
-                tracker().edit_milestone(
-                    goal_id, index, text=body.text, target_date=body.target_date
-                )
-            if body.status is not None:
-                tracker().set_milestone(goal_id, index, body.status)
-        except GoalTrackError as e:
-            raise HTTPException(422, str(e)) from e
-        return goal_json(service.store.goals.get(goal_id))
-
-    @app.post("/api/goals/{goal_id}/close")
-    def goals_close(goal_id: str, body: CloseIn) -> dict:
-        goal_or_404(goal_id)
-        try:
-            resolved = tracker().close(goal_id, body.achieved)
-        except Exception as e:
-            raise HTTPException(422, str(e)) from e
-        return {"goal": goal_json(service.store.goals.get(goal_id)), "resolved": resolved}
-
-    @app.delete("/api/goals/{goal_id}", status_code=204)
-    def goals_delete(goal_id: str) -> None:
-        goal_or_404(goal_id)
-        tracker().delete(goal_id)
-
-    # ── notificaciones push ───────────────────────────────────────────────
-
-    @app.get("/api/push/key")
-    def push_key() -> dict:
-        return {"public_key": push.public_key()}
-
-    @app.post("/api/push/subscribe", status_code=201)
-    def push_subscribe(body: PushSubIn, request: Request) -> dict:
-        try:
-            push.subscribe(body.model_dump(), request.state.identity.login)
-        except ValueError as e:
-            raise HTTPException(422, str(e)) from e
-        return {"devices": push.count()}
-
-    @app.post("/api/push/unsubscribe")
-    def push_unsubscribe(body: EndpointIn) -> dict:
-        push.unsubscribe(body.endpoint)
-        return {"devices": push.count()}
-
-    @app.post("/api/push/test")
-    def push_test() -> dict:
-        """Solo Web Push (los avisos de Windows tienen su propia prueba): así el
-        resultado dice la verdad sobre los dispositivos."""
-        sent, error = push.send_web(
-            "Oraqlo", "Las notificaciones funcionan en este dispositivo.", "/ajustes", tag="test"
-        )
-        if not sent:
-            raise HTTPException(409, error or "Ningún dispositivo recibió el aviso.")
-        return {"delivered": sent}
-
-    @app.get("/api/push/status")
-    def push_status(endpoint: str = "") -> dict:
-        return {
-            "subscribed": bool(endpoint) and push.is_subscribed(endpoint),
-            "devices": push.count(),
-            "last_error": settings.get("push.last_error"),
-        }
+    app.include_router(cases_router(service, runner))
+    app.include_router(jobs_router(runner))
+    app.include_router(ledger_router(service, runner))
+    app.include_router(goals_router(service, runner))
+    app.include_router(push_router(push, settings))
 
     # ── práctica ──────────────────────────────────────────────────────────
 

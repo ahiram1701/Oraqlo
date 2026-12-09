@@ -82,7 +82,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
 ### Servicios (`services/`)
 
-- **`OraqloService`**: todos los flujos sin interfaz. Previsión, análisis completo, ciclo sobre un caso, objetivo, check-in, re-plan, práctica, calibración.
+- **`OraqloService`**: todos los flujos sin interfaz. Previsión, análisis completo, ciclo sobre un caso, objetivo, check-in, re-plan, práctica, calibración. Vive en `services/core.py`; la vigilancia (`core_watch.py`) y las predicciones guardadas (`core_ledger.py`) son partes suyas en módulos aparte, de las que hereda.
 - **`JobRunner`**: cada flujo largo es un job persistido. Sus eventos llevan número de secuencia, así que el SSE se reanuda con `Last-Event-ID`. Los jobs interrumpidos por un reinicio se marcan como fallidos.
 - **`Scheduler`**: tareas periódicas cuya última ejecución se guarda en la base. Son la práctica, la vigilancia, los avisos de hitos, las actualizaciones y el backup diario.
 - **`watch.py`** (vigilancia): señales por previsión u objetivo guardadas en `settings` (`watch.<id>`). La tarea `vigilar` (un job) investiga lo nuevo con presupuesto diario y, si importa, vuelve a predecir encadenando versiones (o hace un check-in del objetivo). Avisa si salta una señal o si la probabilidad se ha movido lo bastante desde el último aviso. La versión nueva conserva los escenarios de la anterior, y los plazos cortos se miran a cada tercio. Al resolver una versión se resuelven todas.
@@ -94,6 +94,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
 - **`api/app.py`** (FastAPI):
   - REST + SSE.
+  - `app.py` monta la app: sistema, ajustes, proveedores, red, updates y tareas de arranque. Cada dominio tiene su router: `cases.py` (preguntar, casos, informes), `jobs.py` (trabajos y SSE), `ledger.py` (predicciones, vigilancia, opciones, calibración), `goals.py`, `push.py` y `practice.py`. Lo que comparten está en `common.py`.
   - Sirve la app compilada (SPA) desde `api/static/`, que viaja dentro del wheel.
   - Autenticación en **`api/auth.py`**: acepta solo localhost sin proxy o la identidad `Tailscale-User-Login` (con allowlist opcional). Rechaza el tráfico de Funnel ([ADR 0002](decisions/0002-web-tailscale.md)).
 - **`web/`**: React 19 + TypeScript + Tailwind + TanStack Query, mobile-first. Es una PWA con un service worker propio para la precaché y las notificaciones push.
@@ -136,4 +137,4 @@ Ver [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 - **Actuar en el mundo real:** Oraqlo recomienda y prevé; un humano decide.
 - **MCTS con presupuesto:** queda pendiente para árboles grandes. Hoy hay expectimax exacto y Monte Carlo.
-- **Puntuar previsiones de intervalo continuas (CRPS):** las preguntas de cantidad se reparten en intervalos y se puntúan con Brier. El `QuantForecaster` con umbral da una binaria resoluble.
+- **CRPS continuo:** las preguntas de cantidad se reparten en intervalos y se puntúan con Brier y, en Calibración, también con RPS, que es su forma por intervalos ([ADR 0007](decisions/0007-rps-para-cantidades.md)). El CRPS completo necesitaría guardar el valor exacto al resolver. El `QuantForecaster` con umbral da una binaria resoluble.

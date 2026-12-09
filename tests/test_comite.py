@@ -377,3 +377,34 @@ def test_como_mucho_un_partido_por_pasada():
     assert [m.id for m in choose_markets(markets, 2)] == ["1", "3"]
     # sin otra cosa, se rellena con partidos
     assert [m.id for m in choose_markets(markets[:2], 2)] == ["1", "2"]
+
+
+def test_comite_caido_se_avisa_en_la_prevision(env, monkeypatch):  # noqa: F811
+    from oraqlo.forecaster.llm import LLMForecaster
+
+    _client, service, *_ = env
+    monkeypatch.setenv("OLLAMA_API_KEY", "k")
+    monkeypatch.setattr(
+        "oraqlo.services.core.fetch_cloud_catalog",
+        lambda *a, **k: [{"name": "kimi-k3", "size": 9}, {"name": "glm-5.3", "size": 8}],
+    )
+    provider, r = service._role("oraculo")
+    route = service._cloud_route(r.provider, r.model)
+    assert route, "el entorno de prueba debe ofrecer comité"
+    original = service.registry.get
+    monkeypatch.setattr(
+        service,
+        "_role",
+        lambda role: (provider, r),  # el principal ya está resuelto: solo cae el comité
+    )
+
+    def get(name, *a, **k):
+        if name == route:
+            raise RuntimeError("sin conexión")
+        return original(name, *a, **k)
+
+    monkeypatch.setattr(service.registry, "get", get)
+    *_rest, issue = service._team("oraculo", 1)
+    assert issue and "2 modelos" in issue and "sin conexión" in issue
+    oracle = service._oracle(extras=False)
+    assert isinstance(oracle, LLMForecaster) and oracle.notices == [issue]
