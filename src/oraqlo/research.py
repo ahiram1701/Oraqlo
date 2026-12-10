@@ -311,6 +311,8 @@ class Researcher:
         horizon: timedelta,
         on_progress: OnProgress | None = None,
         resume: ResearchBrief | None = None,
+        queries: list[str] | None = None,
+        max_rounds: int | None = None,
     ) -> ResearchBrief:
         """Investigación iterativa. Lanza ResearchError si no hay nada usable.
 
@@ -318,14 +320,20 @@ class Researcher:
         `resume`: brief de una ronda anterior (el usuario acaba de responder): se
         parte de sus fuentes y la reflexión ve las respuestas, por si con ellas
         conviene buscar algo más concreto. Las aclaraciones se conservan.
+        `queries`: las primeras búsquedas ya decididas (p. ej. por el supervisor, para
+        resolver un desacuerdo); `max_rounds`: otro tope de rondas para esta vez.
         """
         progress = on_progress or (lambda msg: None)
+        limit = self.max_rounds if max_rounds is None else max(1, max_rounds)
         sources: list[SearchResult] = list(resume.sources) if resume else []
         seen_urls: set[str] = {r.url for r in sources}
         clarifications = list(resume.clarifications) if resume else []
         user_block = resume.user_context() + "\n" if resume and clarifications else ""
-        if sources:
-            queries: list[str] = []
+        if queries:
+            queries = [q.strip() for q in queries if q.strip()][: self.max_queries]
+            progress("consultas: " + " · ".join(f"'{q}'" for q in queries))
+        elif sources:
+            queries = []
             progress("retomo la investigación con tus respuestas")
         else:
             queries = self.generate_queries(f"{question}\n{user_block}".strip(), horizon)
@@ -353,13 +361,13 @@ class Researcher:
         fetch_budget = self.max_fetches + len(fetched)
         rounds = 1
 
-        while rounds < self.max_rounds and sources:
+        while rounds < limit and sources:
             decision = self._chat_json(
                 _REFLECT_PROMPT,
                 f"Fecha de hoy: {date.today().isoformat()}\n"
                 f"Pregunta estratégica: {question}\nHorizonte: {horizon.days} días\n"
                 f"{user_block}"
-                f"Rondas restantes: {self.max_rounds - rounds}\n"
+                f"Rondas restantes: {limit - rounds}\n"
                 f"Consultas ya hechas: {all_queries}\n\n"
                 f"Resultados hasta ahora:\n{self._corpus(sources, fetched)}",
                 temperature=0.2,

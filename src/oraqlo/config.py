@@ -79,6 +79,9 @@ class PracticeSettings(BaseModel):
     markets: int = 2
     # Una pregunta por pasada de medio plazo o de Manifold (varias opciones, otros temas).
     diverse: bool = True
+    # Variantes que se prueban en las mismas preguntas (ver oraqlo.experiments):
+    # «supervisor» (revisa los desacuerdos del comité). Lista vacía: ninguna.
+    experiments: list[str] = Field(default_factory=lambda: ["supervisor"])
 
 
 class ForecastSettings(BaseModel):
@@ -94,6 +97,9 @@ class ForecastSettings(BaseModel):
     markets: bool = True
     decompose: bool = True
     reference: bool = True
+    # El supervisor revisa los desacuerdos del comité en las previsiones (más llamadas).
+    # Apagado hasta que los experimentos de la Práctica digan que acierta más.
+    supervisor: bool = False
 
 
 class WatchSettings(BaseModel):

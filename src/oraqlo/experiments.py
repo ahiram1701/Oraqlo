@@ -18,10 +18,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast
-from oraqlo.memory.clusters import mean_interval, template_key
+if TYPE_CHECKING:  # importarlos aquí crearía un ciclo memory → forecaster → memory
+    from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast
 
 EXPERIMENT_PREFIX = "exp:"
 MEMBER_SEP = "::"  # el mismo que forecaster.ensemble (sin importarlo: evita un ciclo)
@@ -107,6 +107,8 @@ def experiment_report(ledger: CalibrationLedger) -> list[dict]:
     """Por variante: n, Brier de la base y de la variante en las MISMAS preguntas, la
     diferencia (variante − base; < 0 es mejor la variante) con su intervalo del 95% y
     si ya es concluyente."""
+    from oraqlo.memory.clusters import mean_interval, template_key
+
     rows = []
     for name, pairs in sorted(_pairs(ledger).items()):
         diffs = [v.brier - b.brier for b, v in pairs]

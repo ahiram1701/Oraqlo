@@ -47,6 +47,8 @@ export interface OptionsView {
   markets: boolean;
   decompose: boolean;
   reference: boolean;
+  /** El supervisor revisa los desacuerdos del comité (más llamadas). */
+  supervisor?: boolean;
   watch: boolean;
   watch_interval_hours: number;
   watch_daily_budget: number;

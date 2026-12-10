@@ -235,6 +235,7 @@ class OraqloService(WatchMixin, LedgerMixin):
         "markets": ("forecast", "markets"),
         "decompose": ("forecast", "decompose"),
         "reference": ("forecast", "reference"),
+        "supervisor": ("forecast", "supervisor"),
         "watch": ("watch", "auto"),
         "watch_interval_hours": ("watch", "interval_hours"),
         "watch_daily_budget": ("watch", "daily_budget"),
@@ -280,6 +281,15 @@ class OraqloService(WatchMixin, LedgerMixin):
 
             rp, rr = self._role("investigador")
             finder = MarketFinder(rp, rr.model)
+        supervisor = None
+        if options.get("supervisor"):
+            from oraqlo.forecaster.supervisor import Supervisor
+
+            web = OllamaWebClient()
+            rp, rr = self._role("investigador")
+            supervisor = Supervisor(
+                provider, r.model, Researcher(web, rp, rr.model) if web.is_available() else None
+            )
         reference = None
         if options.get("reference"):
             from oraqlo.memory.reference import reference_block
@@ -302,6 +312,7 @@ class OraqloService(WatchMixin, LedgerMixin):
             market_share=lambda platform: market_share(ledger, platform),
             mix_correction=lambda platform, share: mix_correction(ledger, platform, share),
             notices=[issue] if issue else [],
+            supervisor=supervisor,
         )
 
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:
@@ -777,6 +788,18 @@ class OraqloService(WatchMixin, LedgerMixin):
         result["run_id"] = self._save_run("goal", goal, result)
         return result
 
+    def _experiments(self, provider, model: str, researcher: Researcher | None) -> list:
+        """Las variantes de la Práctica que pide la configuración (oraqlo.experiments)."""
+        out = []
+        for name in self.config.practice.experiments:
+            if name == "supervisor":
+                from oraqlo.forecaster.supervisor import Supervisor, SupervisorExperiment
+
+                out.append(SupervisorExperiment(Supervisor(provider, model, researcher)))
+            else:
+                log.warning("experimento desconocido en la configuración: %s", name)
+        return out
+
     def practice(self, research: bool = True, emit: Emit = _noop) -> dict:
         from oraqlo.autopractice import PracticeEngine
         from oraqlo.blind import BLIND_DOMAINS, redact
@@ -802,6 +825,7 @@ class OraqloService(WatchMixin, LedgerMixin):
             members=members,
             weights=weights,
             manifold=ManifoldPractice() if self.config.practice.diverse else None,
+            experiments=self._experiments(provider, r.model, researcher),
         )
         report = engine.run_once(
             research=researcher is not None, on_progress=lambda msg: emit("log", {"msg": msg})
