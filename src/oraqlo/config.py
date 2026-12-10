@@ -80,9 +80,10 @@ class PracticeSettings(BaseModel):
     # Una pregunta por pasada de medio plazo o de Manifold (varias opciones, otros temas).
     diverse: bool = True
     # Variantes que se prueban en las mismas preguntas (ver oraqlo.experiments):
-    # «supervisor» (revisa los desacuerdos del comité) y «angulos» (búsqueda propia de
-    # la visión interna y el abogado del diablo). Lista vacía: ninguna.
-    experiments: list[str] = Field(default_factory=lambda: ["supervisor", "angulos"])
+    # «supervisor» (revisa los desacuerdos del comité), «angulos» (búsqueda propia de
+    # la visión interna y el abogado del diablo) y «series» (la proyección de una serie
+    # oficial como voz). Lista vacía: ninguna.
+    experiments: list[str] = Field(default_factory=lambda: ["supervisor", "angulos", "series"])
 
 
 class ForecastSettings(BaseModel):
@@ -101,6 +102,9 @@ class ForecastSettings(BaseModel):
     # El supervisor revisa los desacuerdos del comité en las previsiones (más llamadas).
     # Apagado hasta que los experimentos de la Práctica digan que acierta más.
     supervisor: bool = False
+    # Series oficiales (FRED con clave FRED_API_KEY; Banco Mundial sin clave) como dato y
+    # como voz del comité. Apagado hasta que el experimento de la Práctica lo respalde.
+    series: bool = False
 
 
 class WatchSettings(BaseModel):

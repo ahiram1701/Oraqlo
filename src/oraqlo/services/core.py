@@ -236,6 +236,7 @@ class OraqloService(WatchMixin, LedgerMixin):
         "decompose": ("forecast", "decompose"),
         "reference": ("forecast", "reference"),
         "supervisor": ("forecast", "supervisor"),
+        "series": ("forecast", "series"),
         "watch": ("watch", "auto"),
         "watch_interval_hours": ("watch", "interval_hours"),
         "watch_daily_budget": ("watch", "daily_budget"),
@@ -257,6 +258,11 @@ class OraqloService(WatchMixin, LedgerMixin):
         token = os.environ.get(METACULUS_TOKEN_ENV)
         out["metaculus"] = bool(token)
         out["metaculus_hint"] = key_hint(token)
+        from oraqlo.data.fred import FRED_KEY_ENV
+
+        fred = os.environ.get(FRED_KEY_ENV)
+        out["fred"] = bool(fred)
+        out["fred_hint"] = key_hint(fred)
         out["web_search"] = OllamaWebClient().is_available()
         return out
 
@@ -290,6 +296,12 @@ class OraqloService(WatchMixin, LedgerMixin):
             supervisor = Supervisor(
                 provider, r.model, Researcher(web, rp, rr.model) if web.is_available() else None
             )
+        series_finder = None
+        if options.get("series"):
+            from oraqlo.forecaster.series import SeriesFinder, default_sources
+
+            rp, rr = self._role("investigador")
+            series_finder = SeriesFinder(rp, rr.model, default_sources())
         reference = None
         if options.get("reference"):
             from oraqlo.memory.reference import reference_block
@@ -313,6 +325,7 @@ class OraqloService(WatchMixin, LedgerMixin):
             mix_correction=lambda platform, share: mix_correction(ledger, platform, share),
             notices=[issue] if issue else [],
             supervisor=supervisor,
+            series_finder=series_finder,
         )
 
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:
@@ -801,6 +814,15 @@ class OraqloService(WatchMixin, LedgerMixin):
                     from oraqlo.forecaster.angles import AnglesExperiment
 
                     out.append(AnglesExperiment(researcher))
+            elif name == "series":
+                from oraqlo.forecaster.series import (
+                    SeriesExperiment,
+                    SeriesFinder,
+                    default_sources,
+                )
+
+                rp, rr = self._role("investigador")
+                out.append(SeriesExperiment(SeriesFinder(rp, rr.model, default_sources())))
             else:
                 log.warning("experimento desconocido en la configuración: %s", name)
         return out
@@ -954,7 +976,7 @@ class OraqloService(WatchMixin, LedgerMixin):
             env
             for n in self.registry.names()
             if (env := provider_info(n, self.config).api_key_env) is not None
-        } | {WEB_SEARCH_KEY_ENV, METACULUS_TOKEN_ENV}
+        } | {WEB_SEARCH_KEY_ENV, METACULUS_TOKEN_ENV, "FRED_API_KEY"}
 
     def custom_providers_view(self) -> list[dict]:
         """Las APIs propias que se añadieron desde Ajustes (o a mano en el toml)."""

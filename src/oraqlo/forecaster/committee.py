@@ -331,6 +331,7 @@ def weights_note(weights: dict[str, float], models: Iterable[str]) -> str:
 
 STRUCTURE_VOICE = "estructura"  # la estimación por partes (ver forecaster.decompose)
 SUPERVISOR_VOICE = "supervisor"  # quien revisa los desacuerdos (ver forecaster.supervisor)
+SERIES_VOICE = "series"  # la proyección de una serie oficial (ver forecaster.series)
 
 
 def is_extra_voice(name: str) -> bool:
@@ -338,4 +339,8 @@ def is_extra_voice(name: str) -> bool:
     el supervisor (ve a los demás, así que no es una opinión independiente)."""
     from oraqlo.forecaster.markets import VOICE_PREFIX
 
-    return name.startswith(VOICE_PREFIX) or name in (STRUCTURE_VOICE, SUPERVISOR_VOICE)
+    return name.startswith(VOICE_PREFIX) or name in (
+        STRUCTURE_VOICE,
+        SUPERVISOR_VOICE,
+        SERIES_VOICE,
+    )
