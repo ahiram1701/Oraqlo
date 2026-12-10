@@ -59,6 +59,10 @@ class Trial:
     weights: dict[str, float] | None
     baseline: dict[str, float]  # lo que dijo la base, ya combinado (sin recalibrar)
     progress: Callable[[str], None] = lambda msg: None
+    # El enfoque de cada respuesta (mismo orden que `answers`), y cómo volver a preguntar
+    # a ese miembro con más contexto: `ask_again(i, extra) -> distribución`.
+    lenses: list[str] = field(default_factory=list)
+    ask_again: Callable[[int, str], dict[str, float]] | None = None
 
 
 @dataclass

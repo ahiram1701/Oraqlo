@@ -159,7 +159,7 @@ def test_el_servicio_monta_los_experimentos_y_la_opcion(tmp_path):
     config = load_config(tmp_path / "none.toml", home=tmp_path)
     service = OraqloService(config, Store(tmp_path / "o.db"))
     built = service._experiments(Scripted(), "m", None)
-    assert [e.name for e in built] == ["supervisor"]
+    assert [e.name for e in built] == ["supervisor"]  # «angulos» necesita la búsqueda web
     config.practice.experiments = ["supervisor", "desconocido"]
     assert len(service._experiments(Scripted(), "m", None)) == 1
     config.practice.experiments = []
