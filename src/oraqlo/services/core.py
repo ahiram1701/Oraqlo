@@ -796,6 +796,11 @@ class OraqloService(WatchMixin, LedgerMixin):
                 from oraqlo.forecaster.supervisor import Supervisor, SupervisorExperiment
 
                 out.append(SupervisorExperiment(Supervisor(provider, model, researcher)))
+            elif name == "angulos":
+                if researcher is not None:  # sin búsqueda web no hay nada que probar
+                    from oraqlo.forecaster.angles import AnglesExperiment
+
+                    out.append(AnglesExperiment(researcher))
             else:
                 log.warning("experimento desconocido en la configuración: %s", name)
         return out

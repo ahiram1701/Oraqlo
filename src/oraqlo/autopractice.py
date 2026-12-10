@@ -482,6 +482,10 @@ class PracticeEngine:
             weights=self.weights,
             baseline=raw,
             progress=progress or (lambda msg: None),
+            lenses=[m.lens for m, _ in answers],
+            ask_again=lambda i, extra: self._ask_member(
+                answers[i][0], system, f"{user}\n\n{extra}", labels
+            )[0],
         )
         members += self._experiments(trial, forecast, finish)
         return forecast, members

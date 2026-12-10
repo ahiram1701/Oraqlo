@@ -80,8 +80,9 @@ class PracticeSettings(BaseModel):
     # Una pregunta por pasada de medio plazo o de Manifold (varias opciones, otros temas).
     diverse: bool = True
     # Variantes que se prueban en las mismas preguntas (ver oraqlo.experiments):
-    # «supervisor» (revisa los desacuerdos del comité). Lista vacía: ninguna.
-    experiments: list[str] = Field(default_factory=lambda: ["supervisor"])
+    # «supervisor» (revisa los desacuerdos del comité) y «angulos» (búsqueda propia de
+    # la visión interna y el abogado del diablo). Lista vacía: ninguna.
+    experiments: list[str] = Field(default_factory=lambda: ["supervisor", "angulos"])
 
 
 class ForecastSettings(BaseModel):
