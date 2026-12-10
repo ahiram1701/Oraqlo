@@ -63,7 +63,14 @@ def test_evaluar_compara_recalibracion_comite_y_mercado():
 
 def test_evaluar_sin_datos():
     report = evaluate(CalibrationLedger())
-    assert report == {"n": 0, "models": [], "committee": None, "market": None, "blend": None}
+    assert report == {
+        "n": 0,
+        "models": [],
+        "committee": None,
+        "market": None,
+        "blend": None,
+        "experiments": [],
+    }
     assert "Aún no hay suficientes" in format_report(report)
 
 

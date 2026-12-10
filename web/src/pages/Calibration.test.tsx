@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import type { Calibration as Cal } from "../lib/api";
-import Calibration, { QuantityNote, calibrationSentence, skillWords } from "./Calibration";
+import Calibration, { Experiments, QuantityNote, calibrationSentence, skillWords } from "./Calibration";
 
 const stats = { n: 12, brier: 0.3, chance: 0.5, skill: 0.4 };
 const data: Cal = {
@@ -77,4 +77,29 @@ describe("Preguntas de cantidad", () => {
       "En las 3 preguntas de cantidad, contando lo cerca que se quedaron del intervalo que salió: 50% mejor que el azar (sin contar la distancia: 10% mejor que el azar).",
     );
   });
+});
+
+test("los experimentos dicen si la variante gana en las mismas preguntas", () => {
+  render(
+    <Experiments
+      rows={[
+        {
+          name: "supervisor",
+          n: 30,
+          clusters: 10,
+          base_brier: 0.33,
+          variant_brier: 0.31,
+          diff: -0.02,
+          diff_low: -0.03,
+          diff_high: -0.01,
+          won: 18,
+          lost: 7,
+          verdict: "mejor la variante",
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Supervisor de desacuerdos")).toBeInTheDocument();
+  expect(screen.getByText(/gana 18, pierde 7/)).toBeInTheDocument();
+  expect(screen.getByText(/mejor la variante/)).toBeInTheDocument();
 });

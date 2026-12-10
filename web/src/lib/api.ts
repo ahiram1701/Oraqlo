@@ -237,6 +237,23 @@ export interface Evaluation {
   market: EvaluationRow[] | null;
   /** Oraqlo + mercado en validación temporal, y la cuota que pesa hoy el mercado. */
   blend?: { share: number; rows: EvaluationRow[]; clean: EvaluationRow[] | null } | null;
+  /** Variantes en prueba frente a la base, en las mismas preguntas de la Práctica. */
+  experiments?: ExperimentRow[];
+}
+
+export interface ExperimentRow {
+  name: string;
+  n: number;
+  clusters: number;
+  base_brier: number;
+  variant_brier: number;
+  /** Variante − base (< 0: mejor la variante), con su intervalo del 95%. */
+  diff: number;
+  diff_low: number | null;
+  diff_high: number | null;
+  won: number;
+  lost: number;
+  verdict: string;
 }
 
 export interface PracticeState {

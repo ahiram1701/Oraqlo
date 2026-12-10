@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
 from oraqlo.blind import contaminated
+from oraqlo.experiments import Experiment, Trial, experiment_voice
 from oraqlo.forecaster.aggregate import (
     NO_DATA_BASE_NOTE,
     NO_DATA_NOTE,
@@ -294,6 +295,7 @@ class PracticeEngine:
         members: list[Member] | None = None,
         weights: dict[str, float] | None = None,
         manifold: ManifoldPractice | None = None,
+        experiments: list[Experiment] | None = None,
     ) -> None:
         self.market_client = market_client
         self.provider = provider
@@ -306,6 +308,8 @@ class PracticeEngine:
         self.weights = weights
         # Con Manifold, una pregunta por pasada es «distinta» (ver _diverse).
         self.manifold = manifold
+        # Variantes que se prueban en las mismas preguntas (ver oraqlo.experiments).
+        self.experiments = list(experiments or [])
         self.committee = len({m.model for m in self.members}) > 1
         # Con comité, la previsión combinada aprende su propia calibración.
         self.source_model = COMMITTEE_MODEL if self.committee else model
@@ -404,8 +408,10 @@ class PracticeEngine:
         outcomes, per_model = combine(
             [(m.model, dist) for m, (dist, _data) in answers], self.weights
         )
+        raw = outcomes
         data = answers[0][1][1]
         assumptions = [str(a) for a in data.get("assumptions", [])]
+        base = None
         if not context:  # sin investigación: solo intuición
             bases = [
                 b
@@ -413,18 +419,30 @@ class PracticeEngine:
                 if (b := parse_base_rate(d.get("base_rate_outcomes"), labels)) is not None
             ]
             base = pool_log_odds(bases) if bases else None
-            outcomes = temper_without_data(outcomes, base)
-            assumptions.append(NO_DATA_BASE_NOTE if base else NO_DATA_NOTE)
+        # Días con decimales, como al aprender (recalibration.group_of).
+        group = group_key("practica", len(outcomes), self._horizon(market).total_seconds() / 86400)
+
+        def finish(combined: dict[str, float]) -> tuple[dict[str, float], list[str]]:
+            """Lo mismo para la base y para cada variante: sin datos se templa y luego se
+            recalibra con el historial. Así la comparación es solo de lo que cambia."""
+            notes: list[str] = []
+            if not context:
+                combined = temper_without_data(combined, base)
+                notes.append(NO_DATA_BASE_NOTE if base else NO_DATA_NOTE)
+            if recal is not None and recal.active_for(group):
+                combined = clamp(recal.apply(combined, group))
+                notes.append(recal.note(group))
+            return combined, notes
+
+        outcomes, finish_notes = finish(outcomes)
+        if not context:
+            assumptions.append(finish_notes.pop(0))
         base_rate = str(data.get("base_rate") or "").strip()
         if base_rate:
             assumptions.append(f"Tasa base: {base_rate}")
         if self.committee:
             assumptions.append(weights_note(self.weights or {}, per_model))
-        # Días con decimales, como al aprender (recalibration.group_of).
-        group = group_key("practica", len(outcomes), self._horizon(market).total_seconds() / 86400)
-        if recal is not None and recal.active_for(group):
-            outcomes = clamp(recal.apply(outcomes, group))
-            assumptions.append(recal.note(group))
+        assumptions += finish_notes
         distribution = Distribution(outcomes=outcomes)
         distribution.validate()
         now = datetime.now(UTC)
@@ -452,7 +470,62 @@ class PracticeEngine:
                 )
                 for model, dist in per_model.items()
             ]
+        trial = Trial(
+            question=market.question,
+            labels=labels,
+            horizon=forecast.horizon,
+            system=system,
+            user=user,
+            context=context,
+            answers=[(m.model, dist, d) for m, (dist, d) in answers],
+            weights=self.weights,
+            baseline=raw,
+            progress=progress or (lambda msg: None),
+        )
+        members += self._experiments(trial, forecast, finish)
         return forecast, members
+
+    def _experiments(
+        self,
+        trial: Trial,
+        forecast: Forecast,
+        finish: Callable[[dict[str, float]], tuple[dict[str, float], list[str]]],
+    ) -> list[Forecast]:
+        """Las variantes en prueba, sobre la misma pregunta (ver oraqlo.experiments). Una
+        que falla no se lleva la previsión: solo se pierde ese caso del experimento."""
+        out: list[Forecast] = []
+
+        def row(voice: str, dist: dict[str, float], note: str) -> Forecast:
+            return Forecast(
+                id=f"{forecast.id}{MEMBER_SEP}{voice}",
+                question=forecast.question,
+                distribution=Distribution(outcomes=dist),
+                horizon=forecast.horizon,
+                assumptions=[note],
+                source=member_source(voice),
+                created_at=forecast.created_at,
+            )
+
+        for experiment in self.experiments:
+            try:
+                variant = experiment.run(trial)
+            except Exception as e:
+                log.warning("experimento %s: %s", experiment.name, e)
+                trial.progress(f"  experimento {experiment.name} no disponible ({e})")
+                continue
+            if variant is None:
+                continue
+            outcomes, notes = finish(clamp(variant.outcomes))
+            Distribution(outcomes=outcomes).validate()
+            note = " ".join(
+                ["Variante en prueba, no cuenta en el boletín.", *variant.notes, *notes]
+            )
+            out.append(row(experiment_voice(experiment.name), outcomes, note))
+            for voice, dist in variant.voices.items():
+                out.append(row(voice, clamp(dist), "Lo que dijo esta voz, antes de combinar."))
+            top = max(outcomes, key=outcomes.__getitem__)
+            trial.progress(f"  variante {experiment.name}: {outcomes[top]:.0%} '{top}'")
+        return out
 
     def _benchmark_forecast(self, market: Market) -> Forecast:
         total = sum(market.outcomes.values()) or 1.0

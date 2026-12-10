@@ -176,6 +176,7 @@ Answers = dict[str, dict[str, tuple[float, float]]]
 
 def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
     """Lo que sacó cada voz en cada pregunta resuelta (sin las que ya se sabían)."""
+    from oraqlo.experiments import is_experiment_voice
     from oraqlo.forecaster.ensemble import MEMBER_SEP
     from oraqlo.memory.recalibration import is_market, is_member, market_id_of, model_of
 
@@ -186,6 +187,8 @@ def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
             voice = "mercado:" + source.split(":", 1)[0]
         elif is_member(source):
             voice = canonical_model(model_of(source) or source)
+            if is_experiment_voice(voice):  # una variante en prueba: ni pesa ni cuenta
+                continue
         else:
             continue
         mid = market_id_of(r.forecast.question)

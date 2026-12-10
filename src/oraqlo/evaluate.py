@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
+from oraqlo.experiments import experiment_report, format_experiments, is_experiment
 from oraqlo.forecaster.aggregate import clamp, pool_log_odds, power
 from oraqlo.forecaster.committee import (
     answers,
@@ -170,7 +171,11 @@ def evaluate(ledger: CalibrationLedger) -> dict:
     by_id = {r.forecast.id: r for r in resolved}
     questions: dict[str, dict[str, ResolvedForecast]] = defaultdict(dict)
     for r in resolved:
-        if not is_member(r.forecast.source) or MEMBER_SEP not in r.forecast.id:
+        if (
+            not is_member(r.forecast.source)
+            or is_experiment(r.forecast.source)
+            or MEMBER_SEP not in r.forecast.id
+        ):
             continue
         main_id, model = r.forecast.id.split(MEMBER_SEP, 1)
         main = by_id.get(main_id)
@@ -270,6 +275,7 @@ def evaluate(ledger: CalibrationLedger) -> dict:
         "committee": committee,
         "market": market,
         "blend": _blend(ledger),
+        "experiments": experiment_report(ledger),
     }
 
 
@@ -342,4 +348,7 @@ def format_report(report: dict) -> str:
         for group in b["by_price"]:
             out.append(f"\n… favorito del mercado {group['band']}:")
             out += [line(r) for r in group["rows"]]
+    if report.get("experiments"):
+        out.append("\nExperimentos (variante frente a la base, en las mismas preguntas):")
+        out += format_experiments(report["experiments"])
     return "\n".join(out)
