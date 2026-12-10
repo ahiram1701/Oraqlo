@@ -27,6 +27,7 @@ import {
   type Calibration as Cal,
   type Evaluation,
   type EvaluationRow,
+  type ExperimentRow,
   type ForecastKind,
   type ScoreStats,
 } from "../lib/api";
@@ -98,6 +99,39 @@ function EvalRows({ rows }: { rows: EvaluationRow[] }) {
   );
 }
 
+const EXPERIMENT_NAMES: Record<string, string> = {
+  supervisor: "Supervisor de desacuerdos",
+  angulos: "Búsqueda propia por enfoque",
+};
+
+/** Variantes en prueba: cada una, en las mismas preguntas que la base. */
+export function Experiments({ rows }: { rows: ExperimentRow[] }) {
+  return (
+    <div>
+      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Experimentos en marcha</h3>
+      <p className="mb-1 text-xs text-muted">
+        Cada variante predice las mismas preguntas de la Práctica que Oraqlo. Solo se activa si gana con un margen claro.
+      </p>
+      <ul className="divide-y divide-line">
+        {rows.map((r) => (
+          <li key={r.name} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+            <span className="min-w-0 truncate" title={r.name}>
+              {EXPERIMENT_NAMES[r.name] ?? r.name}
+              <span className="ml-1 text-xs text-muted">
+                · {r.n} pregunta{r.n === 1 ? "" : "s"} · gana {r.won}, pierde {r.lost}
+              </span>
+            </span>
+            <span className={cx("shrink-0 tabular-nums", r.diff < 0 ? "text-good" : "text-muted")}>
+              {r.diff > 0 ? "+" : ""}
+              {r.diff.toFixed(3)} <span className="text-xs text-muted">· {r.verdict}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Con lo ya resuelto: ¿qué forma de predecir habría acertado más? (validación cruzada) */
 function WhatWorks() {
   const { data } = useQuery({
@@ -144,6 +178,7 @@ function WhatWorks() {
             <EvalRows rows={data.blend.clean ?? data.blend.rows} />
           </div>
         )}
+        {!!data.experiments?.length && <Experiments rows={data.experiments} />}
       </div>
     </Card>
   );
