@@ -42,3 +42,23 @@ los superpronosticadores en ForecastBench. Lo que más les aporta es la búsqued
 - El supervisor ve a los demás, así que no es independiente. Por eso es una voz extra
   (`is_extra_voice`) y no entra en las medias que igualan la dificultad entre modelos.
 - Toda mejora futura del motor entra igual: primero como variante, y se activa solo si gana.
+
+## Primeros resultados offline (2026-12-10, base real del usuario)
+
+**Replay de la combinación** (`scripts/replay_aggregation.py`): 481 preguntas resueltas con
+3 o más modelos, 206 plantillas. La combinación de siempre saca un Brier de 0.2801.
+
+| Regla | Brier | Diferencia (IC 95 %) |
+|---|---|---|
+| Media recortada | 0.2784 | −0.0016 [−0.0043, +0.0004] |
+| Mediana | 0.2785 | −0.0015 [−0.0042, +0.0005] |
+| Encogida al reparto igual | 0.2889 | +0.0089 [−0.0028, +0.0179] |
+
+Ninguna gana con un intervalo que no cruce cero, así que **no se cambia la regla**. Se puede
+repetir cuando haya más historial.
+
+**Sesgo de Platt** (`memory/recalibration.fit_bias`): en el comité sale b = 0 sobre 375
+binarias de sí/no, es decir, no tiende al «sí». Sí sale subconfiado (a = 1.25), y eso ya lo
+corrige el factor de siempre. El sesgo queda listo y solo se activa si aparece con claridad:
+la validación cruzada debe mejorar con una t < −1. Sin esa exigencia, con datos bien
+calibrados se activaba en 1 de cada 3 simulaciones.
