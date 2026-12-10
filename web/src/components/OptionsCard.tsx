@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type OptionsView } from "../lib/api";
 import { LOCAL_ONLY_NOTE, useSetup } from "../lib/setup";
+import { FredKey } from "./FredKey";
 import { MetaculusToken } from "./MetaculusToken";
 import { Card, ErrorNote, Notice, SectionTitle, Skeleton, Toggle, inputClass } from "./ui";
 
@@ -98,6 +99,16 @@ export default function OptionsCard() {
               Cuando los modelos discrepan mucho, un supervisor busca qué dato los separa y da su estimación. Cuesta más
               llamadas; mira en Calibración, en «Experimentos en marcha», si de verdad acierta más.
             </p>
+            <Toggle
+              checked={!!o.series}
+              onChange={(v) => local && save.mutate({ series: v })}
+              label="Usar series oficiales (paro, inflación, PIB…) como dato y como voz"
+            />
+            <p className="text-xs text-muted">
+              Si la pregunta se resuelve con la cifra de una serie de FRED o del Banco Mundial, Oraqlo la descarga, proyecta su
+              tendencia hasta la fecha y la suma al comité.
+            </p>
+            {o.series && <FredKey options={o} local={local} />}
           </div>
           <div className="space-y-2 border-t border-line pt-4">
             <Toggle

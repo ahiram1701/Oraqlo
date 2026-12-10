@@ -102,6 +102,7 @@ function EvalRows({ rows }: { rows: EvaluationRow[] }) {
 const EXPERIMENT_NAMES: Record<string, string> = {
   supervisor: "Supervisor de desacuerdos",
   angulos: "Búsqueda propia por enfoque",
+  series: "Series oficiales como voz",
 };
 
 /** Variantes en prueba: cada una, en las mismas preguntas que la base. */

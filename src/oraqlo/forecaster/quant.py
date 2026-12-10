@@ -16,7 +16,8 @@ from __future__ import annotations
 import itertools
 import math
 import uuid
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from statistics import NormalDist, median
 
 from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
@@ -128,3 +129,60 @@ class QuantForecaster(Forecaster):
             source=self.source,
             created_at=datetime.now(UTC),
         )
+
+
+# ── proyección de una serie con fechas (la usa forecaster.series) ──────────
+
+MAX_FIT_POINTS = 60  # las más recientes: Holt sigue la tendencia actual, no la de hace años
+MAX_FIT_YEARS = 15  # y de los últimos 15 años: en una serie anual, 60 puntos son 60 años
+
+
+@dataclass(frozen=True)
+class Projection:
+    """La cifra esperada en `target` y su desviación (normal predictiva)."""
+
+    point: float
+    sigma: float
+    steps: float  # pasos de la serie desde la última observación
+    n: int
+    alpha: float
+    beta: float
+    known: bool = False  # la cifra de esa fecha ya está publicada
+
+    def interval(self, level: float = 0.9) -> tuple[float, float]:
+        z = NormalDist().inv_cdf(0.5 + level / 2)
+        return self.point - z * self.sigma, self.point + z * self.sigma
+
+    def prob_between(self, low: float | None, high: float | None) -> float:
+        dist = NormalDist(self.point, max(self.sigma, 1e-12))
+        hi = 1.0 if high is None else dist.cdf(high)
+        lo = 0.0 if low is None else dist.cdf(low)
+        return max(hi - lo, 0.0)
+
+
+def project(points: list[tuple[date, float]], target: date) -> Projection:
+    """Holt sobre las últimas observaciones, proyectado hasta `target`. Si la cifra de
+    esa fecha ya existe, se devuelve casi sin incertidumbre (solo por revisiones)."""
+    points = sorted(points)[-MAX_FIT_POINTS:]
+    if points:
+        last = points[-1][0]
+        cutoff = last.replace(year=last.year - MAX_FIT_YEARS, day=1)
+        points = [(d, v) for d, v in points if d >= cutoff]
+    if len(points) < 3:
+        raise ValueError("Se necesitan al menos 3 observaciones para proyectar")
+    values = [v for _d, v in points]
+    level, trend, alpha, beta, sigma = holt_fit(values)
+    # Suelo: una serie que encaja perfecta con Holt no da certeza. Al menos una cuarta
+    # parte de lo que se mueve de una observación a la siguiente.
+    moves = [b - a for a, b in itertools.pairwise(values)]
+    mean_move = sum(moves) / len(moves)
+    move_sd = math.sqrt(sum((m - mean_move) ** 2 for m in moves) / len(moves))
+    sigma = max(sigma, 0.25 * move_sd, 0.25 * abs(mean_move), 1e-6 * abs(level), 1e-9)
+    known = [v for d, v in points if d == target]
+    if known:
+        return Projection(known[-1], sigma * 0.05, 0.0, len(points), alpha, beta, known=True)
+    step = median((b - a).days for (a, _x), (b, _y) in itertools.pairwise(points)) or 1
+    steps = max(1.0, (target - points[-1][0]).days / step)
+    return Projection(
+        level + trend * steps, sigma * math.sqrt(steps), steps, len(points), alpha, beta
+    )

@@ -35,6 +35,7 @@ from oraqlo.forecaster.aggregate import (
 from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
 from oraqlo.forecaster.committee import (
     LENSES,
+    SERIES_VOICE,
     STRUCTURE_VOICE,
     SUPERVISOR_VOICE,
     Member,
@@ -50,6 +51,7 @@ from oraqlo.world_model import WorldState
 
 if TYPE_CHECKING:
     from oraqlo.forecaster.markets import MarketFinder
+    from oraqlo.forecaster.series import SeriesFinder
     from oraqlo.forecaster.supervisor import Supervisor
     from oraqlo.memory.correction import Correction
     from oraqlo.memory.recalibration import Recalibration
@@ -203,6 +205,7 @@ class LLMForecaster(Forecaster):
         mix_correction: Callable[[str, float], Correction | None] | None = None,
         notices: list[str] | None = None,
         supervisor: Supervisor | None = None,
+        series_finder: SeriesFinder | None = None,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -234,6 +237,8 @@ class LLMForecaster(Forecaster):
         self.notices = list(notices or [])
         # Revisa los desacuerdos del comité investigando su causa (forecaster.supervisor).
         self.supervisor = supervisor
+        # Series oficiales (FRED, Banco Mundial) que resuelven la pregunta (forecaster.series).
+        self.series_finder = series_finder
         # Lo que dijo cada voz en la última previsión (para registrarlo aparte).
         self.last_members: dict[str, dict[str, float]] = {}
         # Detalle de las voces extra de la última previsión (mercado, partes).
@@ -332,6 +337,18 @@ class LLMForecaster(Forecaster):
                 self.last_extras["structure"] = {**parts.to_dict(), "note": parts.note()}
         return draws
 
+    def _series_match(self, question: str, horizon: timedelta):
+        """La serie oficial que resuelve la pregunta, si la hay. Nunca rompe la previsión."""
+        if self.series_finder is None:
+            return None
+        self.series_finder.on_progress = self.on_progress
+        self.on_progress("Buscando una serie oficial que resuelva la pregunta…")
+        try:
+            return self.series_finder.find(question, horizon)
+        except Exception as e:
+            self.on_progress(f"No pude consultar las series oficiales ({e}); sigo sin ellas")
+            return None
+
     def _review(
         self,
         question: str,
@@ -387,6 +404,9 @@ class LLMForecaster(Forecaster):
                 log.debug("No se pudo consultar el historial parecido", exc_info=True)
                 reference = ""
         self.last_extras = {}
+        match = self._series_match(question, horizon)
+        if match is not None:
+            user_prompt += "\n\n" + match.context()
 
         members = rotated(self.members, question)
         total = len(members)
@@ -436,6 +456,16 @@ class LLMForecaster(Forecaster):
             raise ForecastParseError(f"Ningún modelo estimó sobre los escenarios {labels}.")
         within = pool_log_odds([d for _m, d in draws])
         extra = self._extra_voices(question, horizon, labels, _summarize_state(state), within)
+        if match is not None:
+            assert self.series_finder is not None
+            try:
+                voice = self.series_finder.voice(match, question, labels, bins[1] if bins else None)
+            except Exception as e:
+                voice = None
+                self.on_progress(f"No pude llevar la serie a los escenarios ({e})")
+            if voice is not None:
+                extra.append((SERIES_VOICE, voice.outcomes))
+                self.last_extras["series"] = voice.to_dict()
         if self.supervisor is not None:
             review = self._review(question, labels, horizon, system_prompt, user_prompt, answers)
             if review is not None:
@@ -484,7 +514,7 @@ class LLMForecaster(Forecaster):
             notes.append(f"Razonamiento: {first.rationale}")
         if reference:
             notes.append("Se tuvieron en cuenta preguntas parecidas de tu historial.")
-        for key in ("market", "structure", "supervisor"):
+        for key in ("market", "structure", "series", "supervisor"):
             if key in self.last_extras:
                 notes.append(self.last_extras[key]["note"])
         if gap >= DISAGREE:

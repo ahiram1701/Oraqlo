@@ -49,6 +49,10 @@ export interface OptionsView {
   reference: boolean;
   /** El supervisor revisa los desacuerdos del comité (más llamadas). */
   supervisor?: boolean;
+  /** Series oficiales (FRED, Banco Mundial) como dato y como voz del comité. */
+  series?: boolean;
+  fred?: boolean;
+  fred_hint?: string | null;
   watch: boolean;
   watch_interval_hours: number;
   watch_daily_budget: number;
