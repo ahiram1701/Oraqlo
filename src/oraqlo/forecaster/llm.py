@@ -36,6 +36,7 @@ from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
 from oraqlo.forecaster.committee import (
     LENSES,
     STRUCTURE_VOICE,
+    SUPERVISOR_VOICE,
     Member,
     build_members,
     combine,
@@ -49,6 +50,7 @@ from oraqlo.world_model import WorldState
 
 if TYPE_CHECKING:
     from oraqlo.forecaster.markets import MarketFinder
+    from oraqlo.forecaster.supervisor import Supervisor
     from oraqlo.memory.correction import Correction
     from oraqlo.memory.recalibration import Recalibration
 
@@ -198,6 +200,7 @@ class LLMForecaster(Forecaster):
         market_share: Callable[[str], float] | None = None,
         mix_correction: Callable[[str, float], Correction | None] | None = None,
         notices: list[str] | None = None,
+        supervisor: Supervisor | None = None,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -227,6 +230,8 @@ class LLMForecaster(Forecaster):
         self.mix_correction = mix_correction
         # Avisos que acompañan a toda previsión (p. ej. que el comité no pudo reunirse).
         self.notices = list(notices or [])
+        # Revisa los desacuerdos del comité investigando su causa (forecaster.supervisor).
+        self.supervisor = supervisor
         # Lo que dijo cada voz en la última previsión (para registrarlo aparte).
         self.last_members: dict[str, dict[str, float]] = {}
         # Detalle de las voces extra de la última previsión (mercado, partes).
@@ -325,6 +330,34 @@ class LLMForecaster(Forecaster):
                 self.last_extras["structure"] = {**parts.to_dict(), "note": parts.note()}
         return draws
 
+    def _review(
+        self,
+        question: str,
+        labels: list[str],
+        horizon: timedelta,
+        system: str,
+        user: str,
+        answers: list[tuple[Member, Parsed]],
+    ):
+        """La revisión del supervisor si el comité discrepa. Nunca rompe la previsión."""
+        assert self.supervisor is not None
+        said = []
+        for member, parsed in answers:
+            matched = _match_labels(parsed.outcomes, labels)
+            if matched is not None:
+                data = {
+                    "base_rate": parsed.base_rate,
+                    "assumptions": parsed.assumptions,
+                    "rationale": parsed.rationale,
+                }
+                said.append((member.model, matched, data))
+        self.supervisor.on_progress = self.on_progress
+        try:
+            return self.supervisor.review(question, labels, horizon, system, user, said)
+        except Exception as e:
+            self.on_progress(f"El supervisor no pudo revisar ({e}); sigo sin él")
+            return None
+
     def forecast(
         self,
         state: WorldState,
@@ -401,6 +434,15 @@ class LLMForecaster(Forecaster):
             raise ForecastParseError(f"Ningún modelo estimó sobre los escenarios {labels}.")
         within = pool_log_odds([d for _m, d in draws])
         extra = self._extra_voices(question, horizon, labels, _summarize_state(state), within)
+        if self.supervisor is not None:
+            review = self._review(question, labels, horizon, system_prompt, user_prompt, answers)
+            if review is not None:
+                extra.append((SUPERVISOR_VOICE, review.outcomes))
+                self.last_extras["supervisor"] = {
+                    "outcomes": review.outcomes,
+                    "cruxes": review.cruxes,
+                    "note": review.note(),
+                }
         weights = dict(self.weights or {})
         if extra and self.weigh is not None:
             names = list(dict.fromkeys([*(m for m, _ in draws), *(v for v, _ in extra)]))
@@ -440,7 +482,7 @@ class LLMForecaster(Forecaster):
             notes.append(f"Razonamiento: {first.rationale}")
         if reference:
             notes.append("Se tuvieron en cuenta preguntas parecidas de tu historial.")
-        for key in ("market", "structure"):
+        for key in ("market", "structure", "supervisor"):
             if key in self.last_extras:
                 notes.append(self.last_extras[key]["note"])
         if gap >= DISAGREE:

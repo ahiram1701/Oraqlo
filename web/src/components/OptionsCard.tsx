@@ -89,6 +89,15 @@ export default function OptionsCard() {
               onChange={(v) => local && save.mutate({ reference: v })}
               label="Recordar preguntas parecidas ya resueltas"
             />
+            <Toggle
+              checked={!!o.supervisor}
+              onChange={(v) => local && save.mutate({ supervisor: v })}
+              label="Revisar los desacuerdos del comité con búsquedas dirigidas"
+            />
+            <p className="text-xs text-muted">
+              Cuando los modelos discrepan mucho, un supervisor busca qué dato los separa y da su estimación. Cuesta más
+              llamadas; mira en Calibración, en «Experimentos en marcha», si de verdad acierta más.
+            </p>
           </div>
           <div className="space-y-2 border-t border-line pt-4">
             <Toggle

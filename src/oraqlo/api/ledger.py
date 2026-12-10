@@ -25,6 +25,7 @@ class OptionsIn(BaseModel):
     markets: bool | None = None
     decompose: bool | None = None
     reference: bool | None = None
+    supervisor: bool | None = None
     watch: bool | None = None
     watch_interval_hours: float | None = Field(None, ge=1, le=24 * 30)
     watch_daily_budget: int | None = Field(None, ge=0, le=100)
