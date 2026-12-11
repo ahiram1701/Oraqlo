@@ -170,3 +170,35 @@ def test_api_de_evaluar_se_calcula_una_vez_por_version(env, monkeypatch):  # noq
     assert client.get("/api/evaluate").json()["n"] == 1
     service.store.ledger.record(_forecast(fid="nueva"))
     assert client.get("/api/evaluate").json()["n"] == 2
+
+
+def test_preguntar_tambien_investiga_a_ciegas(env, monkeypatch):  # noqa: F811
+    """El mercado entra como voz con su cuota: si el comité leyera su precio en las
+    noticias, contaría dos veces. Toda investigación de «Preguntar» va a ciegas."""
+    from oraqlo.research import ResearchBrief
+    from oraqlo.services import core
+
+    _client, service, _app, _fake = env
+    built: list[dict] = []
+
+    class Spy:
+        def __init__(self, web, provider, model, **kwargs):
+            built.append(kwargs)
+
+        def investigate(self, *a, **k):
+            return ResearchBrief(facts=[], queries=[])
+
+        def clarify(self, *a, **k):
+            return []
+
+    class Web:
+        def is_available(self):
+            return True
+
+    monkeypatch.setattr(core, "Researcher", Spy)
+    monkeypatch.setattr(core, "OllamaWebClient", Web)
+    service.gather("binary", "¿Lloverá?", 7, research=True, ask_user=True)
+    assert len(built) == 2  # investigar y decidir si preguntar al usuario
+    for kwargs in built:
+        assert kwargs["exclude_domains"] == BLIND_DOMAINS
+        assert kwargs["redact"] is redact

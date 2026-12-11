@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar
 
 from oraqlo.agent import OraqloAgent
+from oraqlo.blind import BLIND_DOMAINS, redact
 from oraqlo.casefile import CaseSpec, case_to_dict, parse_case
 from oraqlo.config import (
     OraqloConfig,
@@ -71,6 +72,17 @@ from oraqlo.strategy.planner import ExpectedUtilityPlanner
 from oraqlo.world_model import WorldModel, WorldState
 
 log = logging.getLogger(__name__)
+
+
+def blind_researcher(web: Any, provider: Any, model: str) -> Researcher:
+    """El investigador, siempre a ciegas: sin las webs de los mercados de predicción ni
+    las frases que citan su precio (ver oraqlo.blind).
+
+    El mercado ya entra en la previsión como voz propia, con la cuota que se aprendió en
+    la Práctica, donde el comité investiga a ciegas. Si los modelos leyeran también su
+    precio en las noticias, el mercado contaría dos veces y su peso real sería mayor que
+    el aprendido; y, cuando se equivoca, el comité ya no podría corregirlo."""
+    return Researcher(web, provider, model, exclude_domains=BLIND_DOMAINS, redact=redact)
 
 
 class PracticeFailed(RuntimeError):
@@ -294,7 +306,9 @@ class OraqloService(WatchMixin, LedgerMixin):
             web = OllamaWebClient()
             rp, rr = self._role("investigador")
             supervisor = Supervisor(
-                provider, r.model, Researcher(web, rp, rr.model) if web.is_available() else None
+                provider,
+                r.model,
+                blind_researcher(web, rp, rr.model) if web.is_available() else None,
             )
         series_finder = None
         if options.get("series"):
@@ -439,7 +453,7 @@ class OraqloService(WatchMixin, LedgerMixin):
         emit("phase", {"name": "investigar"})
         provider, r = self._role("investigador")
         try:
-            brief = Researcher(web, provider, r.model).investigate(
+            brief = blind_researcher(web, provider, r.model).investigate(
                 question,
                 timedelta(days=horizon_days),
                 on_progress=lambda msg: emit("log", {"msg": msg}),
@@ -485,7 +499,7 @@ class OraqloService(WatchMixin, LedgerMixin):
             return brief
         provider, r = self._role("investigador")
         try:
-            questions = Researcher(OllamaWebClient(), provider, r.model).clarify(
+            questions = blind_researcher(OllamaWebClient(), provider, r.model).clarify(
                 question, timedelta(days=horizon_days), brief
             )
         except Exception as e:  # preguntar es una ayuda: si falla, se sigue sin ella
@@ -829,7 +843,6 @@ class OraqloService(WatchMixin, LedgerMixin):
 
     def practice(self, research: bool = True, emit: Emit = _noop) -> dict:
         from oraqlo.autopractice import PracticeEngine
-        from oraqlo.blind import BLIND_DOMAINS, redact
         from oraqlo.manifold import ManifoldPractice
         from oraqlo.polymarket import PolymarketClient
 
@@ -841,7 +854,7 @@ class OraqloService(WatchMixin, LedgerMixin):
         if research and web.is_available():
             rp, rr = self._role("investigador")
             # Sin lo que digan los mercados de predicción: el duelo es a ciegas.
-            researcher = Researcher(web, rp, rr.model, exclude_domains=BLIND_DOMAINS, redact=redact)
+            researcher = blind_researcher(web, rp, rr.model)
         engine = PracticeEngine(
             PolymarketClient(),
             provider,
