@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.25.0](https://github.com/ahiram1701/Oraqlo/compare/v0.24.0...v0.25.0) (2026-12-10)
+
+
+### Novedades
+
+* cada hecho investigado lleva su fecha y se avisa de lo desfasado ([#129](https://github.com/ahiram1701/Oraqlo/issues/129)) ([4f82731](https://github.com/ahiram1701/Oraqlo/commit/4f827315d330543f87b5479d4429b481023015c2))
+* experimentos emparejados para probar mejoras en las mismas preguntas ([#126](https://github.com/ahiram1701/Oraqlo/issues/126)) ([4708094](https://github.com/ahiram1701/Oraqlo/commit/470809425a643ad7a1f7182a182450b9ae1fbbbd))
+* la visión interna y el abogado del diablo buscan sus propios datos ([#131](https://github.com/ahiram1701/Oraqlo/issues/131)) ([70ed791](https://github.com/ahiram1701/Oraqlo/commit/70ed791920d67c5a6dec508bdbd87bdccb23156b))
+* series oficiales (FRED y Banco Mundial) como dato y voz del comité ([#132](https://github.com/ahiram1701/Oraqlo/issues/132)) ([e36cd4d](https://github.com/ahiram1701/Oraqlo/commit/e36cd4d11468d5c25021192d19e15ba78bda724a))
+* sesgo de Platt en las binarias de sí/no, solo si el historial lo pide ([#130](https://github.com/ahiram1701/Oraqlo/issues/130)) ([1419256](https://github.com/ahiram1701/Oraqlo/commit/141925633a12bd46e9719ca529464e6a930ba389))
+* supervisor que investiga los desacuerdos del comité ([#128](https://github.com/ahiram1701/Oraqlo/issues/128)) ([8859393](https://github.com/ahiram1701/Oraqlo/commit/88593932282e8325cde16042df5db00305b25aef))
+
 ## [0.24.0](https://github.com/ahiram1701/Oraqlo/compare/v0.23.0...v0.24.0) (2026-12-09)
 
 
