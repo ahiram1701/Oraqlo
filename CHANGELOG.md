@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.1](https://github.com/ahiram1701/Oraqlo/compare/v0.25.0...v0.25.1) (2026-12-11)
+
+
+### Correcciones
+
+* «Preguntar» investiga a ciegas, como la Práctica ([#133](https://github.com/ahiram1701/Oraqlo/issues/133)) ([2352298](https://github.com/ahiram1701/Oraqlo/commit/2352298999ded8cd9a6a4f9a501ce4a2994a4dba))
+
 ## [0.25.0](https://github.com/ahiram1701/Oraqlo/compare/v0.24.0...v0.25.0) (2026-12-10)
 
 
