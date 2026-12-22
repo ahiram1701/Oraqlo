@@ -227,8 +227,12 @@ def create_app(
             return
         if service.watch_due():
             runner.submit_unique("watch", {})
-        else:
-            runner.note_idle("watch", service.watch_idle())
+            return
+        orphans = service.close_orphan_watches()
+        detail = service.watch_idle()
+        if orphans:  # solo si las hay: la fila del día la comparten las pasadas siguientes
+            detail["orphans"] = orphans
+        runner.note_idle("watch", detail)
 
     scheduler.add(
         PeriodicTask(

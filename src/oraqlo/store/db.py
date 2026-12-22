@@ -6,6 +6,9 @@
   el servidor es un único proceso y las escrituras son pequeñas.
 - Migraciones versionadas con `PRAGMA user_version` (sin dependencias extra):
   cada entrada de MIGRATIONS se aplica una vez, en orden, en una transacción.
+- Una columna nueva con DEFAULT va en ADDED_COLUMNS y NO sube `user_version`: la versión
+  anterior la ignora, pero rechaza un esquema más nuevo, y al volver atrás (rollback, que
+  no restaura la base) Oraqlo no arrancaría.
 """
 
 from __future__ import annotations
@@ -98,6 +101,12 @@ MIGRATIONS: list[str] = [
     """,
 ]
 
+# (tabla, columna, definición). Con índice propio. Solo aditivas y con DEFAULT.
+ADDED_COLUMNS = [
+    # Se predijo cuando el evento ya pudo haber terminado: no cuenta en la calibración.
+    ("forecasts", "post_hoc", "INTEGER NOT NULL DEFAULT 0"),
+]
+
 
 class Database:
     def __init__(self, path: str | Path) -> None:
@@ -144,7 +153,25 @@ class Database:
                         self.conn.execute("ROLLBACK")
                     raise
                 applied += 1
+            self._add_columns()
         return applied
+
+    def _add_columns(self) -> None:
+        """Añade las columnas que falten (idempotente; las filas quedan con el DEFAULT)."""
+
+        def missing() -> list[tuple[str, str, str]]:
+            return [
+                (table, column, spec)
+                for table, column, spec in ADDED_COLUMNS
+                if column not in {r["name"] for r in self.query(f"PRAGMA table_info({table})")}
+            ]
+
+        if not missing():
+            return
+        with self.tx() as conn:  # se vuelve a mirar dentro: otro proceso pudo adelantarse
+            for table, column, spec in missing():
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+                conn.execute(f"CREATE INDEX {table}_{column} ON {table}({column})")
 
     def prune_jobs(self, days: int) -> int:
         """Borra los jobs terminados hace más de `days` días (y sus eventos)."""

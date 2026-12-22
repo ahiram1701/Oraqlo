@@ -140,7 +140,7 @@ class CalibrationLedger:
 
     def reliability(self, source: str) -> float | None:
         """Brier medio histórico de `source` (None si no tiene predicciones cerradas)."""
-        scores = [r.brier for r in self._resolved if r.forecast.source == source]
+        scores = [r.brier for r in self.scored_resolved if r.forecast.source == source]
         if not scores:
             return None
         return sum(scores) / len(scores)
@@ -152,3 +152,9 @@ class CalibrationLedger:
     @property
     def resolved_forecasts(self) -> list[ResolvedForecast]:
         return list(self._resolved)
+
+    @property
+    def scored_resolved(self) -> list[ResolvedForecast]:
+        """Las resueltas que pueden puntuar: sin las que se predijeron después del evento.
+        Lo que mida o aprenda parte de aquí, no de `resolved_forecasts`."""
+        return [r for r in self._resolved if not r.forecast.post_hoc]

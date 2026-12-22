@@ -28,7 +28,7 @@ from oraqlo.config import (
     load_config,
 )
 from oraqlo.drafter import draft_case
-from oraqlo.events import POST_HOC_NOTE, is_post_hoc
+from oraqlo.events import event_passed
 from oraqlo.forecaster import numeric
 from oraqlo.forecaster.aggregate import clamp
 from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
@@ -348,8 +348,6 @@ class OraqloService(WatchMixin, LedgerMixin):
         """Lo que dijo cada voz del comité (modelos, mercado, estructura), aparte: al
         resolver la previsión se resuelven con ella y así sus pesos aprenden."""
         assumptions = ["Lo que dijo esta voz del comité, antes de combinar."]
-        if is_post_hoc(forecast):  # tampoco enseña nada sobre los pesos
-            assumptions.append(POST_HOC_NOTE)
         for voice, dist in oracle.last_members.items():
             self.store.ledger.record(
                 Forecast(
@@ -360,6 +358,7 @@ class OraqloService(WatchMixin, LedgerMixin):
                     assumptions=list(assumptions),
                     source=member_source(voice),
                     created_at=forecast.created_at,
+                    post_hoc=forecast.post_hoc,  # tampoco enseña nada sobre los pesos
                 )
             )
 
@@ -699,6 +698,7 @@ class OraqloService(WatchMixin, LedgerMixin):
                 assumptions=assumptions,
                 source=llm_source(model, "panel"),
                 created_at=datetime.now(UTC),
+                post_hoc=event_passed(spec.question),
             )
         )
         return outcomes["sí"]

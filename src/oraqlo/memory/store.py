@@ -24,6 +24,7 @@ def _forecast_to_dict(f: Forecast) -> dict:
         "assumptions": f.assumptions,
         "source": f.source,
         "created_at": f.created_at.isoformat() if f.created_at else None,
+        "post_hoc": f.post_hoc,
     }
 
 
@@ -36,6 +37,7 @@ def _forecast_from_dict(data: dict) -> Forecast:
         assumptions=list(data.get("assumptions", [])),
         source=data.get("source", "unknown"),
         created_at=datetime.fromisoformat(data["created_at"]) if data.get("created_at") else None,
+        post_hoc=bool(data.get("post_hoc", False)),
     )
 
 

@@ -1,23 +1,14 @@
-"""Cuándo ocurre el evento de una pregunta, y la marca `post_hoc` de lo predicho después.
+"""Cuándo ocurre el evento de una pregunta.
 
 Una previsión hecha cuando el evento ya pudo haber terminado no mide nada: el resultado
-puede estar en las noticias. Se guarda y se enseña, pero no cuenta en la calibración.
-
-La marca viaja entre los supuestos de la previsión, como las del mercado o la
-recalibración: no hay que migrar la base y volver a la versión anterior sigue funcionando.
+puede estar en las noticias. Se guarda y se enseña, pero con `Forecast.post_hoc` (columna
+propia en la base), que la deja fuera de la calibración.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta, timezone
-
-from oraqlo.forecaster.base import Forecast
-
-POST_HOC_TAG = "Posterior al evento: "
-POST_HOC_NOTE = (
-    f"{POST_HOC_TAG}se predijo cuando ya pudo haber terminado, así que no cuenta en la calibración."
-)
 
 _MONTHS = {
     name: i + 1
@@ -101,8 +92,3 @@ def event_time(question: str) -> datetime | None:
 def event_passed(question: str, now: datetime | None = None) -> bool:
     when = event_time(question)
     return when is not None and (now or datetime.now(UTC)) >= when
-
-
-def is_post_hoc(forecast: Forecast) -> bool:
-    """Se predijo cuando el evento ya pudo haber terminado: se enseña, pero no puntúa."""
-    return any(a.startswith(POST_HOC_TAG) for a in forecast.assumptions)

@@ -79,7 +79,7 @@ def cases(ledger: CalibrationLedger) -> list[Case]:
     from oraqlo.forecaster.committee import is_extra_voice
     from oraqlo.memory.recalibration import counts_for_score, decided_markets, is_member
 
-    resolved = ledger.resolved_forecasts
+    resolved = ledger.scored_resolved
     decided = decided_markets([*ledger.open_forecasts, *(r.forecast for r in resolved)])
     by_id = {r.forecast.id: r for r in resolved}
     voices: dict[str, list[dict[str, float]]] = {}

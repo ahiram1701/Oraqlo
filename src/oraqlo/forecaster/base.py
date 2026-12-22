@@ -61,6 +61,8 @@ class Forecast:
     assumptions: list[str] = field(default_factory=list)
     source: str = "unknown"
     created_at: datetime | None = None
+    # Se predijo cuando el evento ya pudo haber terminado (ver oraqlo.events): no puntúa.
+    post_hoc: bool = False
 
 
 class Forecaster(ABC):

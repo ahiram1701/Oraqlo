@@ -113,7 +113,7 @@ def _loo_groups(pairs: list[tuple[dict[str, float], str]], groups: list[str]) ->
 
 
 def evaluate(ledger: CalibrationLedger) -> dict:
-    resolved = ledger.resolved_forecasts
+    resolved = ledger.scored_resolved
     decided = decided_markets([*ledger.open_forecasts, *(r.forecast for r in resolved)])
     valid = [r for r in resolved if counts_for_score(r.forecast, decided)]
 

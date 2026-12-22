@@ -27,6 +27,7 @@ def _row_to_forecast(row) -> Forecast:
         assumptions=list(loads(row["assumptions"]) or []),
         source=row["source"],
         created_at=datetime.fromisoformat(row["created_at"]) if row["created_at"] else None,
+        post_hoc=bool(row["post_hoc"]),
     )
 
 
@@ -39,6 +40,7 @@ def _forecast_params(f: Forecast) -> dict:
         "horizon_days": f.horizon.total_seconds() / 86400,
         "assumptions": dumps(f.assumptions),
         "created_at": f.created_at.isoformat() if f.created_at else None,
+        "post_hoc": int(f.post_hoc),
     }
 
 
@@ -70,6 +72,16 @@ class SqliteLedger(CalibrationLedger):
                     )
                 )
 
+    @property
+    def scored_resolved(self) -> list[ResolvedForecast]:
+        """Las resueltas que pueden puntuar. El filtro es la columna, no los supuestos."""
+        with self.db.lock:
+            rows = self.db.query(
+                "SELECT id FROM forecasts WHERE status = 'resolved' AND post_hoc = 0"
+            )
+            ids = {row["id"] for row in rows}
+            return [r for r in self._resolved if r.forecast.id in ids]
+
     @contextlib.contextmanager
     def _tx(self) -> Iterator:
         """Transacción en la base y, si falla, la memoria vuelve a como estaba: sin esto,
@@ -89,12 +101,13 @@ class SqliteLedger(CalibrationLedger):
             super().record(forecast)
             conn.execute(
                 """INSERT INTO forecasts (id, question, source, outcomes, horizon_days,
-                       assumptions, created_at, status)
+                       assumptions, created_at, post_hoc, status)
                    VALUES (:id, :question, :source, :outcomes, :horizon_days,
-                       :assumptions, :created_at, 'open')
+                       :assumptions, :created_at, :post_hoc, 'open')
                    ON CONFLICT(id) DO UPDATE SET question = excluded.question,
                        source = excluded.source, outcomes = excluded.outcomes,
                        horizon_days = excluded.horizon_days, assumptions = excluded.assumptions,
+                       post_hoc = excluded.post_hoc,
                        status = 'open', actual_outcome = NULL, brier = NULL, resolved_at = NULL""",
                 _forecast_params(forecast),
             )
@@ -143,9 +156,10 @@ class SqliteLedger(CalibrationLedger):
             )
             conn.execute(
                 """INSERT OR IGNORE INTO forecasts (id, question, source, outcomes, horizon_days,
-                       assumptions, created_at, status, actual_outcome, brier, resolved_at, seq)
+                       assumptions, created_at, post_hoc, status, actual_outcome, brier,
+                       resolved_at, seq)
                    VALUES (:id, :question, :source, :outcomes, :horizon_days, :assumptions,
-                       :created_at, 'resolved', :actual_outcome, :brier, :resolved_at,
+                       :created_at, :post_hoc, 'resolved', :actual_outcome, :brier, :resolved_at,
                        (SELECT COALESCE(MAX(seq), 0) + 1 FROM forecasts))""",
                 params,
             )

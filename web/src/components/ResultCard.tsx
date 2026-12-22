@@ -251,6 +251,11 @@ export function ForecastAnswer({ forecast }: { forecast: any }) {
           Se sabrá hacia el {when}.
         </p>
       )}
+      {forecast.post_hoc && (
+        <p className="text-sm text-muted">
+          El evento ya pudo haber terminado cuando se predijo: no cuenta en la calibración.
+        </p>
+      )}
       {why && (
         <div className="text-sm">
           <Label>Por qué</Label>

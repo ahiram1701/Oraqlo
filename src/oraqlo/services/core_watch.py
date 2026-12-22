@@ -144,6 +144,26 @@ class WatchMixin:
             if w.kind == "goal" and w.goal_id == goal_id:
                 self.watches.delete(w.root)
 
+    def close_orphan_watches(self) -> int:
+        """Desactiva las vigilancias activas de objetivos que ya no existen. Antes `watch_due`
+        las saltaba sin decir nada y parecían activas para siempre."""
+        closed = 0
+        for w in self.watches.all():
+            if w.kind != "goal" or not w.enabled:
+                continue
+            try:
+                self.store.goals.get(w.goal_id or "")
+            except KeyError:
+                log.warning("Vigilancia %s desactivada: su objetivo ya no existe", w.root)
+                self._disable_orphan(w)
+                closed += 1
+        return closed
+
+    def _disable_orphan(self, w: watching.Watch) -> None:
+        w.enabled = False
+        w.closed = {"at": datetime.now(UTC).isoformat(), "reason": "Su objetivo ya no existe."}
+        self._job_save(w)
+
     def tidy_watches(self) -> int:
         """Limpia lo que dejaron las versiones anteriores: claves a null y vigilancias de
         objetivos que ya no existen. Devuelve cuántas quitó."""
@@ -247,6 +267,7 @@ class WatchMixin:
     def watch_run(self, emit: Emit = _noop) -> dict:
         """Una pasada de vigilancia (la lanza el planificador como un trabajo más)."""
         checked, updated, closed, alerts, errors = 0, [], [], [], []
+        orphans = self.close_orphan_watches()
         for w in self.watch_due():
             checked += 1
             self._count_check()
@@ -268,6 +289,7 @@ class WatchMixin:
             "checked": checked,
             "updated": updated,
             "closed": closed,
+            "orphans": orphans,
             "alerts": alerts,
             "errors": errors,
         }
@@ -369,7 +391,8 @@ class WatchMixin:
         goal_id = w.goal_id or ""
         try:
             goal = self.store.goals.get(goal_id)
-        except KeyError:
+        except KeyError:  # lo borraron mientras se investigaba
+            self._disable_orphan(w)
             return None
         before = goal.current_p
         replan_before = bool(goal.checkins) and goal.checkins[-1].replan_recommended
