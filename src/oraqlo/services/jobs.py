@@ -130,6 +130,31 @@ class JobRunner:
         self._start(job_id, kind, params)
         return job_id
 
+    def note_idle(self, kind: str, detail: dict[str, Any]) -> None:
+        """Deja constancia de una pasada que no encontró nada que hacer. Las seguidas de un
+        mismo día comparten fila (`passes`, `first_at`, `last_at`): cada 15 min serían 96."""
+        now = _now()
+        with self.db.tx() as conn:
+            row = conn.execute(
+                "SELECT id, result FROM jobs WHERE kind = ? ORDER BY created_at DESC, rowid DESC "
+                "LIMIT 1",
+                (kind,),
+            ).fetchone()
+            last = (loads(row["result"]) if row else None) or {}
+            if last.get("idle") and str(last.get("first_at", ""))[:10] == now[:10]:
+                result = {**last, **detail, "passes": int(last["passes"]) + 1, "last_at": now}
+                conn.execute(
+                    "UPDATE jobs SET result = ?, finished_at = ? WHERE id = ?",
+                    (dumps(result), now, row["id"]),
+                )
+                return
+            result = {**detail, "idle": True, "passes": 1, "first_at": now, "last_at": now}
+            conn.execute(
+                "INSERT INTO jobs (id, kind, status, result, started_at, finished_at) "
+                "VALUES (?, ?, 'done', ?, ?, ?)",
+                (str(uuid.uuid4()), kind, dumps(result), now, now),
+            )
+
     def _start(self, job_id: str, kind: str, params: dict[str, Any]) -> None:
         future = self.pool.submit(self._run, job_id, kind, params)
 

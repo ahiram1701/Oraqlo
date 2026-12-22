@@ -143,7 +143,8 @@ def decided_markets(forecasts: Iterable[Forecast]) -> set[str]:
 
 
 def counts_for_score(f: Forecast, decided: set[str]) -> bool:
-    """Entra en el boletín de Oraqlo: es suya y no era una pregunta ya sabida.
+    """Entra en el boletín de Oraqlo: es suya y no era una pregunta ya sabida. Lo que
+    se predijo después del evento lo quita antes `CalibrationLedger.scored_resolved`.
 
     El mismo criterio que los duelos de la Práctica, para que las dos pantallas
     cuenten las mismas preguntas."""
@@ -405,7 +406,7 @@ def valid_resolved(ledger: CalibrationLedger) -> list:
     decided = decided_markets(
         [*ledger.open_forecasts, *(r.forecast for r in ledger.resolved_forecasts)]
     )
-    return [r for r in ledger.resolved_forecasts if counts_for_score(r.forecast, decided)]
+    return [r for r in ledger.scored_resolved if counts_for_score(r.forecast, decided)]
 
 
 def for_model(ledger: CalibrationLedger, model: str) -> Recalibration:

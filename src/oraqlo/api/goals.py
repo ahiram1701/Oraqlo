@@ -114,5 +114,6 @@ def goals_router(service: OraqloService, runner: JobRunner) -> APIRouter:
     def goals_delete(goal_id: str) -> None:
         goal_or_404(goal_id)
         tracker().delete(goal_id)
+        service.forget_goal_watch(goal_id)
 
     return router

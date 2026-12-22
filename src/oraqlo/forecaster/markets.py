@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -38,6 +39,8 @@ from oraqlo.net import get_json
 
 VOICE_PREFIX = "mercado:"
 METACULUS_TOKEN_ENV = "METACULUS_TOKEN"
+log = logging.getLogger(__name__)
+
 MANIFOLD_HOST = "https://api.manifold.markets"
 METACULUS_HOST = "https://www.metaculus.com"
 # Poca gente detrás = precio poco informativo.
@@ -98,6 +101,7 @@ class MarketVoice:
         return {
             "voice": self.voice,
             "platform": self.quote.platform,
+            "id": self.quote.id,
             "question": self.quote.question,
             "url": self.quote.url,
             "outcomes": dict(self.outcomes),
@@ -412,6 +416,26 @@ def map_outcomes(
         for m in members:
             out[m] = mass * shares[m] / norm_shares
     return {label: out[label] for label in labels}
+
+
+def market_settled(platform: str, market_id: str) -> bool | None:
+    """¿El mercado ya cerró o se resolvió? None si no se puede saber (plataforma sin
+    consulta por id, sin red…): entonces decide la siguiente comprobación."""
+    try:
+        if platform == "polymarket":
+            from oraqlo.polymarket import PolymarketClient
+
+            market = PolymarketClient().get_market(market_id)
+            return market.closed or market.resolved
+        if platform == "manifold":
+            data = _get_json(f"{MANIFOLD_HOST}/v0/market/{urllib.parse.quote(market_id, safe='')}")
+            close = data.get("closeTime")
+            return bool(data.get("isResolved")) or (
+                isinstance(close, int | float) and close / 1000 <= datetime.now(UTC).timestamp()
+            )
+    except Exception as e:  # la vigilancia sigue sin este dato
+        log.debug("No se pudo consultar el mercado %s:%s: %s", platform, market_id, e)
+    return None
 
 
 class MarketFinder:

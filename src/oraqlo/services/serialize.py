@@ -50,6 +50,7 @@ def forecast_json(f: Forecast) -> dict:
         "interval_level": d.interval_level if d.interval else None,
         "horizon_days": f.horizon.total_seconds() / 86400,
         "assumptions": f.assumptions,
+        "post_hoc": f.post_hoc,
         "created_at": f.created_at.isoformat() if f.created_at else None,
     }
 

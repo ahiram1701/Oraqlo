@@ -60,7 +60,7 @@ class Duel:
 def practice_duels(ledger: CalibrationLedger, platform: str = "polymarket") -> list[Duel]:
     """Los duelos resueltos que cuentan con una plataforma, del más antiguo al más reciente."""
     source = market_source(platform)
-    resolved = ledger.resolved_forecasts
+    resolved = ledger.scored_resolved
     decided = decided_markets([*ledger.open_forecasts, *(r.forecast for r in resolved)])
     markets = {
         market_id_of(r.forecast.question): r for r in resolved if r.forecast.source == source

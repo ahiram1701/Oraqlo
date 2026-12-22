@@ -258,11 +258,9 @@ class LedgerMixin:
         ledger = self.store.ledger
         # Solo las de Oraqlo: el mercado es el rival de la Práctica (sale aparte, como
         # referencia) y las preguntas que ya se sabían no cuentan, igual que en los duelos.
-        everything, market = scorecard.split_market(
-            ledger.resolved_forecasts, ledger.open_forecasts
-        )
+        everything, market = scorecard.split_market(ledger.scored_resolved, ledger.open_forecasts)
         items = scorecard.select(everything, kind=kind, model=model, days=days)
-        members = scorecard.committee_members(ledger.resolved_forecasts, ledger.open_forecasts)
+        members = scorecard.committee_members(ledger.scored_resolved, ledger.open_forecasts)
         reference = (
             scorecard.select([*market, *members], days=days)
             if kind in (None, "practica") and not model
@@ -274,7 +272,8 @@ class LedgerMixin:
         open_n = sum(
             1
             for f in ledger.open_forecasts
-            if recalibration.counts_for_score(f, decided)
+            if not f.post_hoc
+            and recalibration.counts_for_score(f, decided)
             and (not kind or scorecard.forecast_kind(f.source, f.question) == kind)
             and (not model or recalibration.model_of(f.source) == model)
         )

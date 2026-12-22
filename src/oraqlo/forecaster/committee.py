@@ -181,7 +181,7 @@ def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
     from oraqlo.memory.recalibration import is_market, is_member, market_id_of, model_of
 
     out: Answers = {}
-    for r in ledger.resolved_forecasts:
+    for r in ledger.scored_resolved:
         source = r.forecast.source
         if is_market(source):
             voice = "mercado:" + source.split(":", 1)[0]

@@ -28,6 +28,7 @@ from oraqlo.config import (
     load_config,
 )
 from oraqlo.drafter import draft_case
+from oraqlo.events import event_passed
 from oraqlo.forecaster import numeric
 from oraqlo.forecaster.aggregate import clamp
 from oraqlo.forecaster.base import Distribution, Forecast, Forecaster
@@ -252,6 +253,7 @@ class OraqloService(WatchMixin, LedgerMixin):
         "watch": ("watch", "auto"),
         "watch_interval_hours": ("watch", "interval_hours"),
         "watch_daily_budget": ("watch", "daily_budget"),
+        "watch_min_gap_hours": ("watch", "min_gap_hours"),
         "watch_alert_points": ("watch", "alert_points"),
         "propose_results": ("watch", "propose_results"),
     }
@@ -345,6 +347,7 @@ class OraqloService(WatchMixin, LedgerMixin):
     def _record_voices(self, forecast: Forecast, oracle: LLMForecaster) -> None:
         """Lo que dijo cada voz del comité (modelos, mercado, estructura), aparte: al
         resolver la previsión se resuelven con ella y así sus pesos aprenden."""
+        assumptions = ["Lo que dijo esta voz del comité, antes de combinar."]
         for voice, dist in oracle.last_members.items():
             self.store.ledger.record(
                 Forecast(
@@ -352,9 +355,10 @@ class OraqloService(WatchMixin, LedgerMixin):
                     question=forecast.question,
                     distribution=Distribution(outcomes=dict(dist)),
                     horizon=forecast.horizon,
-                    assumptions=["Lo que dijo esta voz del comité, antes de combinar."],
+                    assumptions=list(assumptions),
                     source=member_source(voice),
                     created_at=forecast.created_at,
+                    post_hoc=forecast.post_hoc,  # tampoco enseña nada sobre los pesos
                 )
             )
 
@@ -556,7 +560,12 @@ class OraqloService(WatchMixin, LedgerMixin):
         self.store.ledger.record(forecast)
         self._record_voices(forecast, oracle)
         emit("forecast", forecast_json(forecast))
-        watch = self._start_watch(forecast, emit, brief.as_context() if brief else "")
+        watch = self._start_watch(
+            forecast,
+            emit,
+            brief.as_context() if brief else "",
+            market=watching.market_ref(oracle.last_extras.get("market")),
+        )
         facts = [(f.text, f.source_url) for f in brief.facts] if brief else None
         markdown = render_report_markdown(
             question,
@@ -689,6 +698,7 @@ class OraqloService(WatchMixin, LedgerMixin):
                 assumptions=assumptions,
                 source=llm_source(model, "panel"),
                 created_at=datetime.now(UTC),
+                post_hoc=event_passed(spec.question),
             )
         )
         return outcomes["sí"]

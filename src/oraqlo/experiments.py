@@ -92,7 +92,7 @@ def _pairs(ledger: CalibrationLedger) -> dict[str, list[tuple[ResolvedForecast, 
     """{nombre: [(base, variante)]} de las preguntas resueltas que cuentan."""
     from oraqlo.memory.recalibration import counts_for_score, decided_markets
 
-    resolved = ledger.resolved_forecasts
+    resolved = ledger.scored_resolved
     decided = decided_markets([*ledger.open_forecasts, *(r.forecast for r in resolved)])
     by_id = {r.forecast.id: r for r in resolved}
     out: dict[str, list[tuple[ResolvedForecast, ResolvedForecast]]] = {}

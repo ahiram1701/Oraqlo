@@ -12,6 +12,8 @@ export interface Forecast {
   horizon_days: number;
   /** No viene en la lista de /api/ledger (sí en el detalle y al preguntar). */
   assumptions?: string[];
+  /** Se predijo cuando el evento ya pudo haber terminado: no cuenta en la calibración. */
+  post_hoc?: boolean;
   created_at: string | null;
   /** Pregunta de cantidad: escenarios por intervalos; se resuelve escribiendo el número. */
   numeric?: { unit: string; bins: Record<string, [number | null, number | null]> } | null;
@@ -40,6 +42,8 @@ export interface WatchView {
   history: { at: string; id: string; outcomes: Record<string, number>; why: string }[];
   versions: number;
   last_check: string | null;
+  /** Se cerró sola porque el resultado ya podía saberse. */
+  closed?: { at: string; reason: string } | null;
 }
 
 /** Opciones de predicción y vigilancia (Ajustes). */
@@ -56,6 +60,8 @@ export interface OptionsView {
   watch: boolean;
   watch_interval_hours: number;
   watch_daily_budget: number;
+  /** Horas mínimas entre dos re-previsiones de la misma pregunta. */
+  watch_min_gap_hours?: number;
   watch_alert_points: number;
   propose_results: boolean;
   metaculus: boolean;

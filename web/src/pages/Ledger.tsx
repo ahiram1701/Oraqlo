@@ -442,6 +442,8 @@ export function OpenForecast({ f }: { f: Forecast }) {
           <span>se sabrá el {due?.toLocaleDateString("es", { day: "numeric", month: "short" }) ?? "—"}</span>
           {overdue && <Badge tone="warn">ya debería saberse</Badge>}
           {pastDue && practice && <Badge>{marketStatusLabel(f.market_status, f.question)}</Badge>}
+          {f.post_hoc && <Badge>después del evento · no cuenta</Badge>}
+          {f.watch?.closed && <Badge tone="warn">confirma qué pasó</Badge>}
           {f.watch?.enabled && <Badge>{f.watch.versions > 1 ? `vigilada · ${f.watch.versions} versiones` : "vigilada"}</Badge>}
         </p>
       </button>
@@ -620,6 +622,7 @@ function ResolvedRow({ r }: { r: ResolvedForecast }) {
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
           <span>
             Resuelta el {fmtDate(r.resolved_at)} · {sourceLabel(r.source)}
+            {r.post_hoc && " · se predijo después del evento: no cuenta en la calibración"}
           </span>
           <Button
             variant="ghost"

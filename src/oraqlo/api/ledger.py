@@ -30,6 +30,7 @@ class OptionsIn(BaseModel):
     watch: bool | None = None
     watch_interval_hours: float | None = Field(None, ge=1, le=24 * 30)
     watch_daily_budget: int | None = Field(None, ge=0, le=100)
+    watch_min_gap_hours: float | None = Field(None, ge=0, le=24 * 7)
     watch_alert_points: float | None = Field(None, ge=1, le=100)
     propose_results: bool | None = None
 

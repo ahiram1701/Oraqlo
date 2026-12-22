@@ -153,7 +153,7 @@ def calibration_advice(
     # propios no tienen con quién compararse y descuadraban el número con el marcador.
     resolved = [
         r
-        for r in ledger.resolved_forecasts
+        for r in ledger.scored_resolved
         if r.forecast.source == source
         and market_id_of(r.forecast.question) is not None
         and counts_for_score(r.forecast, decided)

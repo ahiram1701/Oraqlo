@@ -58,7 +58,7 @@ def test_avisa_por_lo_acumulado_desde_el_ultimo_aviso(vigia, monkeypatch):
     monkeypatch.setattr("oraqlo.forecaster.llm.temper_without_data", lambda o, b=None: o)
     state["triggered"] = []
     first = service.ask_forecast("¿Sube la bolsa?", 60, research=False)["forecast"]["id"]
-    service.set_options({"watch_daily_budget": 50})
+    service.set_options({"watch_daily_budget": 50, "watch_min_gap_hours": 0})
     p0 = service.watches.get(first).baseline["sube"]
     alerts = []
     for i in range(1, 7):  # de 4 en 4 puntos: ningún paso llega a 10
@@ -100,6 +100,7 @@ def test_replanificar_se_avisa_una_vez(vigia, monkeypatch):
         return c
 
     monkeypatch.setattr(GoalTracker, "check_in", check_in)
+    service.set_options({"watch_min_gap_hours": 0})
     alerts, moves = [], []
     for i in range(4):
         state["facts"] = [f"Novedad {i}"]
