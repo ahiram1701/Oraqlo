@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from oraqlo.events import event_passed
 from oraqlo.forecaster import numeric
 from oraqlo.forecaster.aggregate import (
     NO_DATA_BASE_NOTE,
@@ -556,5 +555,4 @@ class LLMForecaster(Forecaster):
             assumptions=[*first.assumptions, *notes],
             source=self.source,
             created_at=datetime.now(UTC),
-            post_hoc=event_passed(question),
         )

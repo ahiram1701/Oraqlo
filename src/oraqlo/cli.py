@@ -8,6 +8,7 @@
     oraqlo config                  rutas y roles efectivos
     oraqlo doctor [--preflight]    diagnóstico (config, base, claves, proveedores)
     oraqlo import-legacy [carpeta] importa los JSON de la versión TUI
+    oraqlo post-hoc [--aplicar]    marca lo predicho después del evento (sin él, solo enseña)
     oraqlo evaluar                 ¿está mejorando? compara formas de predecir con lo resuelto
 
 Los subcomandos importan sus módulos de forma perezosa para que `oraqlo version`
@@ -118,6 +119,19 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     store = Store(load_config().db_path)
     try:
         print(format_report(evaluate(store.ledger)))
+    finally:
+        store.close()
+    return 0
+
+
+def _cmd_post_hoc(args: argparse.Namespace) -> int:
+    from oraqlo.config import load_config
+    from oraqlo.memory.posthoc import format_report, run
+    from oraqlo.store import Store
+
+    store = Store(load_config().db_path)
+    try:
+        print(format_report(run(store.ledger, apply=args.aplicar)))
     finally:
         store.close()
     return 0
@@ -237,6 +251,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("directory", nargs="?", default=".", help="carpeta con oraqlo_*.json")
 
     sub.add_parser("evaluar", help="¿está mejorando? compara formas de predecir con lo resuelto")
+    p_late = sub.add_parser("post-hoc", help="qué se predijo después del evento (no puntúa)")
+    p_late.add_argument("--aplicar", action="store_true", help="marcarlo; sin esto, solo enseña")
     p_practice = sub.add_parser("practice", help="autopráctica con Polymarket", add_help=False)
     p_practice.add_argument("rest", nargs=argparse.REMAINDER)
     return parser
@@ -274,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_import_legacy(args)
     if args.command == "evaluar":
         return _cmd_evaluate(args)
+    if args.command == "post-hoc":
+        return _cmd_post_hoc(args)
     return 2  # inalcanzable: argparse exige subcomando
 
 

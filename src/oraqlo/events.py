@@ -92,3 +92,19 @@ def event_time(question: str) -> datetime | None:
 def event_passed(question: str, now: datetime | None = None) -> bool:
     when = event_time(question)
     return when is not None and (now or datetime.now(UTC)) >= when
+
+
+def is_price_reading(source: str) -> bool:
+    """Lo que marcaba un mercado (`polymarket:mercado`, `llm:mercado:…`): es una lectura de
+    precio, no una previsión de Oraqlo."""
+    return source.endswith(":mercado") or source.startswith("llm:mercado:")
+
+
+def predicted_late(question: str, source: str, created_at: datetime | None) -> bool:
+    """La regla de `post_hoc`: se predijo cuando el evento ya pudo haber terminado. Solo mira
+    la hora que dice la pregunta: el estado de un mercado se conoce hoy, no el de entonces."""
+    if is_price_reading(source):
+        return False
+    if created_at is not None and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
+    return event_passed(question, created_at)

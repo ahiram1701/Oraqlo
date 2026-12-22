@@ -379,6 +379,9 @@ def create_app(
         if removed:
             log.info("Limpieza: %d jobs de más de %d días", removed, JOB_RETENTION_DAYS)
         service.tidy_watches()
+        late = service.store.ledger.mark_late()
+        if late:
+            log.info("Calibración: %d filas predichas después del evento ya no cuentan", len(late))
         notified = settings.get("push.notified_milestones", [])
         if len(notified) > 500:
             settings.set("push.notified_milestones", notified[-500:])
