@@ -358,7 +358,6 @@ class OraqloService(WatchMixin, LedgerMixin):
                     assumptions=list(assumptions),
                     source=member_source(voice),
                     created_at=forecast.created_at,
-                    post_hoc=forecast.post_hoc,  # tampoco enseña nada sobre los pesos
                 )
             )
 

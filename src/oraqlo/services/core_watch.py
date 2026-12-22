@@ -70,11 +70,12 @@ class WatchMixin:
         options = self.options()
         if not options.get("watch") or not options.get("web_search"):
             return None
-        if kind == "forecast" and not ignore_event and event_passed(question or forecast.question):
-            emit(
-                "log",
-                {"msg": "El evento ya pudo haber terminado: no la vigilo ni cuenta para calibrar."},
-            )
+        late = forecast.post_hoc or event_passed(question or forecast.question)
+        if kind == "forecast" and not ignore_event and late:
+            msg = "El evento ya pudo haber terminado: no la vigilo"
+            # Solo se dice si la fila quedó marcada de verdad (ver CalibrationLedger.record).
+            msg += " ni cuenta para calibrar." if forecast.post_hoc else "."
+            emit("log", {"msg": msg})
             return None
         if signals is None:
             provider, r = self._role("investigador")

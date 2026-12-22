@@ -8,9 +8,10 @@ recalibración. Sin cerrar predicciones con resultados, el sistema no aprende.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
+from oraqlo.events import predicted_late
 from oraqlo.forecaster.base import Forecast
 
 
@@ -90,6 +91,9 @@ class CalibrationLedger:
 
     def record(self, forecast: Forecast) -> None:
         forecast.distribution.validate()
+        # Aquí y no en quien predice: por aquí pasan todas y ninguna vía puede olvidarlo.
+        if predicted_late(forecast.question, forecast.source, forecast.created_at):
+            forecast.post_hoc = True
         self._open[forecast.id] = forecast
         self.version += 1
 
@@ -158,3 +162,26 @@ class CalibrationLedger:
         """Las resueltas que pueden puntuar: sin las que se predijeron después del evento.
         Lo que mida o aprenda parte de aquí, no de `resolved_forecasts`."""
         return [r for r in self._resolved if not r.forecast.post_hoc]
+
+    def late_resolved(self) -> list[ResolvedForecast]:
+        """Resueltas sin marcar que, según la regla de `post_hoc`, deberían estarlo."""
+        return [
+            r
+            for r in self._resolved
+            if not r.forecast.post_hoc
+            and predicted_late(r.forecast.question, r.forecast.source, r.forecast.created_at)
+        ]
+
+    def mark_late(self) -> list[ResolvedForecast]:
+        """Marca las de `late_resolved` y las devuelve. Repetirlo no cambia nada."""
+        late = self.late_resolved()
+        ids = {r.forecast.id for r in late}
+        if ids:
+            self._resolved = [
+                replace(r, forecast=replace(r.forecast, post_hoc=True))
+                if r.forecast.id in ids
+                else r
+                for r in self._resolved
+            ]
+            self.version += 1
+        return late

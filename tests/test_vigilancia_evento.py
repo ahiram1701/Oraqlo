@@ -277,6 +277,106 @@ def test_la_marca_sobrevive_a_recargar_y_a_la_copia_json(tmp_path):
     assert other.scored_resolved == [] and len(other.resolved_forecasts) == 1
 
 
+# ── dónde se escribe la marca, y la regla sobre lo ya resuelto ────────────
+
+
+def test_preguntar_tarde_y_resolver_no_puntua(vigia):  # noqa: F811
+    _, service, _ = vigia
+    logs = []
+    result = service.ask_forecast(
+        _question(-timedelta(hours=3)), 1, research=False, emit=lambda t, d: logs.append(d)
+    )
+    fid = result["forecast"]["id"]
+    db = service.store.db
+    assert db.query("SELECT post_hoc FROM forecasts WHERE id = ?", (fid,))[0][0] == 1
+    assert any("ni cuenta para calibrar" in str(d.get("msg")) for d in logs)
+    service.resolve(fid, "sube")
+    ledger = service.store.ledger
+    assert fid in {r.forecast.id for r in ledger.resolved_forecasts}
+    assert ledger.scored_resolved == []
+
+
+def test_el_aviso_no_promete_lo_que_la_fila_no_dice(vigia):  # noqa: F811
+    """La hora sale del caso que redacta el modelo, no de la pregunta: la fila sí cuenta."""
+    _, service, _ = vigia
+    f = Forecast("f", "¿Quién gana?", Distribution(outcomes={"sí": 1.0}), timedelta(days=1))
+    service.store.ledger.record(f)
+    logs = []
+    late = _question(-timedelta(hours=3))
+    assert service._start_watch(f, lambda t, d: logs.append(d["msg"]), question=late) is None
+    assert not f.post_hoc and logs == ["El evento ya pudo haber terminado: no la vigilo."]
+
+
+def _late(fid, source, hours=-3):
+    return Forecast(
+        id=fid,
+        question=_question(timedelta(hours=hours)),
+        distribution=Distribution(outcomes={"sí": 0.9, "no": 0.1}),
+        horizon=timedelta(days=1),
+        source=source,
+        created_at=datetime.now(UTC),
+    )
+
+
+def test_cualquier_via_que_guarde_una_prevision_la_marca(tmp_path):
+    ledger = Store(tmp_path / "o.db").ledger
+    for source in ("llm:comite", "llm:m:objetivo", "llm:m:miembro"):  # la Práctica también
+        ledger.record(_late(source, source))
+    ledger.record(_late("a tiempo", "llm:m:prevision", hours=3))
+    # Las lecturas de precio no son previsiones: nunca se marcan.
+    for source in ("polymarket:mercado", "llm:mercado:polymarket:miembro"):
+        ledger.record(_late(source, source))
+    ledger.reload()
+    assert {f.id for f in ledger.open_forecasts if f.post_hoc} == {
+        "llm:comite",
+        "llm:m:objetivo",
+        "llm:m:miembro",
+    }
+
+
+def test_la_regla_marca_lo_ya_resuelto_y_es_idempotente(tmp_path):
+    from oraqlo.memory.posthoc import format_report, run
+
+    store = Store(tmp_path / "o.db")
+    ledger = store.ledger
+    for fid, source, hours in (
+        ("tarde", "llm:comite:prevision", -3),
+        ("tarde::m", "llm:m:miembro", -3),
+        ("precio", "llm:mercado:polymarket:miembro", -3),
+        ("a tiempo", "llm:comite:prevision", 3),
+    ):
+        ledger.record(_late(fid, source, hours))
+        ledger.resolve(fid, "sí")
+    store.db.conn.execute("UPDATE forecasts SET post_hoc = 0")  # como las de antes de la regla
+    ledger.reload()
+
+    def marked():
+        return {r["id"] for r in store.db.query("SELECT id FROM forecasts WHERE post_hoc = 1")}
+
+    dry = run(ledger)
+    assert dry["rows"] == 2 and marked() == set()  # sin aplicar, no escribe
+    assert "No se ha escrito nada" in format_report(dry)
+    done = run(ledger, apply=True)
+    assert marked() == {"tarde", "tarde::m"}
+    assert done["sources"] == {"llm:comite:prevision": 1, "llm:m:miembro": 1}
+    assert (done["before"]["n"], done["after"]["n"]) == (2, 1)
+    assert {k: dry[k] for k in ("before", "after")} == {k: done[k] for k in ("before", "after")}
+    again = run(ledger, apply=True)
+    assert again["rows"] == 0 and again["before"] == again["after"] == done["after"]
+
+
+def test_la_limpieza_diaria_aplica_la_regla(env):  # noqa: F811
+    _, service, app, _ = env
+    ledger = service.store.ledger
+    ledger.record(_late("tarde", "llm:m:prevision"))
+    ledger.resolve("tarde", "sí")
+    service.store.db.conn.execute("UPDATE forecasts SET post_hoc = 0")
+    ledger.reload()
+    assert len(ledger.scored_resolved) == 1
+    app.state.scheduler.tasks["cleanup"].action()
+    assert ledger.scored_resolved == []
+
+
 # ── registro, cadencia y limpieza ─────────────────────────────────────────
 
 

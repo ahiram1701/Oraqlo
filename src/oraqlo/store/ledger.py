@@ -128,6 +128,14 @@ class SqliteLedger(CalibrationLedger):
             )
         return resolved
 
+    def mark_late(self) -> list[ResolvedForecast]:
+        with self._tx() as conn:
+            late = super().mark_late()
+            conn.executemany(
+                "UPDATE forecasts SET post_hoc = 1 WHERE id = ?", [(r.forecast.id,) for r in late]
+            )
+        return late
+
     def discard(self, forecast_id: str) -> Forecast:
         with self._tx() as conn:
             forecast = super().discard(forecast_id)
