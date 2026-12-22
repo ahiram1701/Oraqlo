@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.25.2](https://github.com/ahiram1701/Oraqlo/compare/v0.25.1...v0.25.2) (2026-12-22)
+
+
+### Correcciones
+
+* la vigilancia no vuelve a predecir lo que ya se sabe ([#138](https://github.com/ahiram1701/Oraqlo/issues/138)) ([de1d98c](https://github.com/ahiram1701/Oraqlo/commit/de1d98c386b053f8353091997c8cddd967735388))
+* post_hoc se decide al guardar y la misma regla repasa lo ya resuelto ([#140](https://github.com/ahiram1701/Oraqlo/issues/140)) ([e9f96e9](https://github.com/ahiram1701/Oraqlo/commit/e9f96e990d4408a2e3f224dfcbdafd6de47eba49))
+
 ## [0.25.1](https://github.com/ahiram1701/Oraqlo/compare/v0.25.0...v0.25.1) (2026-12-11)
 
 
