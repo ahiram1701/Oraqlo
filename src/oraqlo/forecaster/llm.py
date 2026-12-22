@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from oraqlo.events import POST_HOC_NOTE, event_passed
 from oraqlo.forecaster import numeric
 from oraqlo.forecaster.aggregate import (
     NO_DATA_BASE_NOTE,
@@ -543,6 +544,8 @@ class LLMForecaster(Forecaster):
                 notes.append(correction.note())
         if bins is not None:
             notes.append(numeric.note(*bins))
+        if event_passed(question):
+            notes.append(POST_HOC_NOTE)
 
         distribution = Distribution(outcomes=outcomes)
         distribution.validate()

@@ -10,6 +10,13 @@ y hacia qué escenario empujaría. Cada cierto tiempo (tarea `vigilar`):
    (`Actualiza <id>`); en un objetivo, se hace un check-in automático;
 4. si la probabilidad se movió lo bastante o saltó una señal, llega un aviso.
 
+Antes de nada se mira si el resultado ya puede saberse (ver `core_watch._ended`): primero
+la hora del evento, luego su mercado y, solo si no hay ninguno de los dos, el modelo. Si es
+así no se vuelve a predecir: se cierra la vigilancia y se avisa.
+
+La cadencia tiene una sola fuente, `Watch.due` con `options.watch_interval_hours` (en un
+plazo corto, un tercio del plazo si es menos). No hay disparo por evento.
+
 Al resolver cualquier versión se resuelven todas: cada una se puntúa con lo que se
 sabía en su momento, que es justo lo que premia actualizar bien.
 
@@ -19,6 +26,7 @@ vuelta atrás a la versión anterior sigue funcionando.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 
@@ -34,6 +42,16 @@ MAX_FACTS = 60  # hechos ya vistos que se recuerdan por vigilancia
 MAX_SIGNALS = 5
 SHORT_HORIZON_CHECKS = 3  # un plazo corto se mira a cada tercio
 MIN_INTERVAL = timedelta(hours=1)
+
+
+_ENTRY_RE = re.compile(r"^watch\.[0-9a-f]{8}-[0-9a-f]{4}-")  # no «watch.index» ni «watch.checks»
+
+
+def market_ref(market: dict | None) -> dict[str, str] | None:
+    """Lo justo para volver a preguntar por el mercado con el que se predijo."""
+    if not market or not market.get("id"):
+        return None
+    return {"platform": str(market["platform"]), "id": str(market["id"])}
 
 
 def _key(root: str) -> str:
@@ -65,6 +83,12 @@ class Watch:
     # Lo que decía la previsión en el último aviso: se avisa por lo que se ha movido
     # DESDE ENTONCES. None = aún no se ha avisado (se compara con la primera).
     alerted: dict[str, float] | None = None
+    # El mercado que preguntaba lo mismo al predecir ({platform, id}), si lo había.
+    market: dict[str, str] | None = None
+    # Por qué se cerró sola ({at, reason}): el resultado ya podía saberse.
+    closed: dict[str, str] | None = None
+    # El usuario la reactivó tras cerrarse (p. ej. se aplazó): la hora ya no la cierra.
+    ignore_event: bool = False
 
     @property
     def baseline(self) -> dict[str, float]:
@@ -80,6 +104,12 @@ class Watch:
     @property
     def deadline(self) -> datetime:
         return datetime.fromisoformat(self.created_at) + timedelta(days=self.horizon_days)
+
+    def reforecast_too_soon(self, now: datetime, gap: timedelta) -> bool:
+        """Ya se volvió a predecir hace menos de `gap` (la primera previsión no cuenta)."""
+        if len(self.history) < 2:
+            return False
+        return now - datetime.fromisoformat(self.history[-1]["at"]) < gap
 
     def due(self, now: datetime, interval: timedelta) -> bool:
         if not self.enabled or now >= self.deadline:
@@ -110,6 +140,9 @@ class Watch:
             history=list(data.get("history") or []),
             facts=[str(f) for f in data.get("facts") or []],
             alerted=data.get("alerted"),
+            market=data.get("market"),
+            closed=data.get("closed"),
+            ignore_event=bool(data.get("ignore_event", False)),
         )
 
     def view(self) -> dict:
@@ -122,6 +155,7 @@ class Watch:
             "history": self.history,
             "versions": len(self.chain),
             "last_check": self.last_check,
+            "closed": self.closed,
         }
 
 
@@ -170,8 +204,20 @@ class WatchStore:
 
     def delete(self, root: str) -> None:
         with self.settings.db.lock:
-            self.settings.set(_key(root), None)
+            self.settings.delete(_key(root))
             self.settings.update(INDEX_KEY, lambda roots: [r for r in roots or [] if r != root], [])
+
+    def purge_empty(self) -> int:
+        """Quita las claves `watch.<id>` a null que dejaban las versiones anteriores."""
+        with self.settings.db.lock:
+            empty = [
+                key
+                for key, value in self.settings.all().items()
+                if value is None and _ENTRY_RE.match(key)
+            ]
+            for key in empty:
+                self.settings.delete(key)
+        return len(empty)
 
     def superseded(self) -> set[str]:
         """Versiones viejas: ya hay otra más reciente de la misma pregunta."""
@@ -195,7 +241,10 @@ _NEWS_PROMPT = (
     "relevante solo si es nuevo de verdad (no repite lo ya sabido) y movería la "
     "probabilidad. Responde SOLO con JSON: "
     '{"relevant": true|false, "summary": "<qué cambió, en una o dos frases llanas>", '
-    '"triggered": [<número de cada señal que se ha cumplido>]}'
+    '"triggered": [<número de cada señal que se ha cumplido>], '
+    '"settled": true|false}. «settled» es true solo si los hechos dicen que el resultado '
+    "final de la pregunta YA se conoce (el partido acabó, la votación se contó, la cifra se "
+    "publicó); un pronóstico, un marcador parcial o un favorito claro no lo son."
 )
 
 
@@ -250,6 +299,7 @@ class NewsAssessment:
     relevant: bool
     summary: str = ""
     triggered: list[int] = field(default_factory=list)
+    settled: bool = False  # el resultado final ya se conoce
 
 
 def assess_news(
@@ -275,7 +325,12 @@ def assess_news(
             continue
         if 0 <= idx < len(watch.signals) and idx not in triggered:
             triggered.append(idx)
-    return NewsAssessment(bool(data.get("relevant")), str(data.get("summary") or ""), triggered)
+    return NewsAssessment(
+        bool(data.get("relevant")),
+        str(data.get("summary") or ""),
+        triggered,
+        settled=str(data.get("settled")).strip().casefold() == "true",
+    )
 
 
 def focus_question(watch: Watch) -> str:

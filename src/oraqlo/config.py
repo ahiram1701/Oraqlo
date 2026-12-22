@@ -113,6 +113,8 @@ class WatchSettings(BaseModel):
     auto: bool = True  # vigilar por defecto lo nuevo (se puede apagar una a una)
     interval_hours: float = Field(default=24.0, ge=1.0, le=24 * 30)
     daily_budget: int = Field(default=5, ge=0, le=100)  # revisiones al día, como mucho
+    # Entre dos re-previsiones de la misma pregunta, como mínimo (contra las ráfagas).
+    min_gap_hours: float = Field(default=6.0, ge=0.0, le=24 * 7)
     alert_points: float = Field(default=10.0, ge=1.0, le=100.0)  # aviso si se mueve ≥ esto
     # Buscar cómo acabaron las predicciones vencidas y proponerlo (ver services.resolver).
     propose_results: bool = True

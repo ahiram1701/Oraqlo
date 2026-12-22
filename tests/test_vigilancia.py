@@ -51,6 +51,7 @@ def vigia(env, monkeypatch):  # noqa: F811
                 "relevant": state["relevant"],
                 "summary": "Subieron los tipos.",
                 "triggered": state["triggered"],
+                "settled": state.get("settled", False),
             }
         elif '"outcomes"' in system and "Explicas" not in system:
             out = {"outcomes": state["outcomes"], "assumptions": [], "rationale": "r"}

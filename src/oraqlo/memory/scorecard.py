@@ -19,6 +19,7 @@ import math
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 
+from oraqlo.events import is_post_hoc
 from oraqlo.experiments import is_experiment
 from oraqlo.forecaster.base import Forecast
 from oraqlo.memory.calibration import ResolvedForecast, multiclass_brier
@@ -95,6 +96,7 @@ def committee_members(
         for r in resolved
         if is_member(r.forecast.source)
         and not is_experiment(r.forecast.source)
+        and not is_post_hoc(r.forecast)
         and market_id_of(r.forecast.question) not in decided
     ]
 

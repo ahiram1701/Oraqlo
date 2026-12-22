@@ -222,9 +222,13 @@ def create_app(
 
     def submit_watch() -> None:
         """Mira cada poco si alguna vigilancia toca; el intervalo de cada una y el
-        presupuesto diario los respeta `watch_due`."""
-        if runner.active("watch") == 0 and service.watch_due():
+        presupuesto diario los respeta `watch_due`. Si no toca nada, también se apunta."""
+        if runner.active("watch"):
+            return
+        if service.watch_due():
             runner.submit_unique("watch", {})
+        else:
+            runner.note_idle("watch", service.watch_idle())
 
     scheduler.add(
         PeriodicTask(
@@ -370,6 +374,7 @@ def create_app(
         removed = service.store.db.prune_jobs(days=JOB_RETENTION_DAYS)
         if removed:
             log.info("Limpieza: %d jobs de más de %d días", removed, JOB_RETENTION_DAYS)
+        service.tidy_watches()
         notified = settings.get("push.notified_milestones", [])
         if len(notified) > 500:
             settings.set("push.notified_milestones", notified[-500:])

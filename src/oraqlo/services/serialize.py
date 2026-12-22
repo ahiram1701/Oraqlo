@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import Any
 
+from oraqlo.events import is_post_hoc
 from oraqlo.forecaster.base import Forecast
 from oraqlo.goaltrack import TrackedGoal
 from oraqlo.memory.calibration import CalibrationLedger, ResolvedForecast
@@ -50,6 +51,7 @@ def forecast_json(f: Forecast) -> dict:
         "interval_level": d.interval_level if d.interval else None,
         "horizon_days": f.horizon.total_seconds() / 86400,
         "assumptions": f.assumptions,
+        "post_hoc": is_post_hoc(f),
         "created_at": f.created_at.isoformat() if f.created_at else None,
     }
 

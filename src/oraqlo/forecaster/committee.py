@@ -176,12 +176,15 @@ Answers = dict[str, dict[str, tuple[float, float]]]
 
 def answers(ledger: CalibrationLedger, decided: set[str]) -> Answers:
     """Lo que sacó cada voz en cada pregunta resuelta (sin las que ya se sabían)."""
+    from oraqlo.events import is_post_hoc
     from oraqlo.experiments import is_experiment_voice
     from oraqlo.forecaster.ensemble import MEMBER_SEP
     from oraqlo.memory.recalibration import is_market, is_member, market_id_of, model_of
 
     out: Answers = {}
     for r in ledger.resolved_forecasts:
+        if is_post_hoc(r.forecast):  # el resultado ya podía saberse
+            continue
         source = r.forecast.source
         if is_market(source):
             voice = "mercado:" + source.split(":", 1)[0]

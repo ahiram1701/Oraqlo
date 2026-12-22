@@ -9,7 +9,9 @@ import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from oraqlo.events import event_passed
 from oraqlo.forecaster.base import Forecast
+from oraqlo.forecaster.markets import market_settled
 from oraqlo.goaltrack import GoalTracker
 from oraqlo.research import ResearchBrief
 from oraqlo.services import watch as watching
@@ -60,11 +62,19 @@ class WatchMixin:
         kind: str = "forecast",
         goal_id: str | None = None,
         question: str | None = None,
+        market: dict[str, str] | None = None,
+        ignore_event: bool = False,
     ) -> dict | None:
         """Empieza a vigilar una previsión (u objetivo). None si la vigilancia está
         apagada o no hay búsqueda web con la que vigilar."""
         options = self.options()
         if not options.get("watch") or not options.get("web_search"):
+            return None
+        if kind == "forecast" and not ignore_event and event_passed(question or forecast.question):
+            emit(
+                "log",
+                {"msg": "El evento ya pudo haber terminado: no la vigilo ni cuenta para calibrar."},
+            )
             return None
         if signals is None:
             provider, r = self._role("investigador")
@@ -85,6 +95,8 @@ class WatchMixin:
             signals=signals,
             kind=kind,
             goal_id=goal_id,
+            market=market,
+            ignore_event=ignore_event,
             history=[
                 {
                     "at": created.isoformat(),
@@ -114,14 +126,50 @@ class WatchMixin:
             options = self.options()
             if not options.get("watch"):
                 raise ValueError("La vigilancia está apagada en Ajustes.")
-            view = self._start_watch(forecast)
+            # La pide el usuario a propósito: la hora del evento no la cierra.
+            view = self._start_watch(forecast, ignore_event=True)
             if view is None:
                 raise ValueError("Para vigilar hace falta la búsqueda web (clave de Ollama).")
             w = self.watches.find(forecast_id)
             assert w is not None
+        if enabled and w.closed is not None:  # se aplazó, o se cerró por error
+            w.closed, w.ignore_event = None, True
         w.enabled = enabled
         self.watches.save(w)
         return w.view()
+
+    def forget_goal_watch(self, goal_id: str) -> None:
+        """Al borrar un objetivo se borra su vigilancia (antes quedaba huérfana)."""
+        for w in self.watches.all():
+            if w.kind == "goal" and w.goal_id == goal_id:
+                self.watches.delete(w.root)
+
+    def tidy_watches(self) -> int:
+        """Limpia lo que dejaron las versiones anteriores: claves a null y vigilancias de
+        objetivos que ya no existen. Devuelve cuántas quitó."""
+        removed = self.watches.purge_empty()
+        for w in self.watches.all():
+            if w.kind != "goal":
+                continue
+            try:
+                self.store.goals.get(w.goal_id or "")
+            except KeyError:
+                self.watches.delete(w.root)
+                removed += 1
+        return removed
+
+    def watch_idle(self) -> dict:
+        """Por qué no toca vigilar nada ahora: lo que queda apuntado en `jobs`."""
+        watches = self.watches.all()
+        options = self.options()
+        return {
+            "kind": "watch",
+            "checked": 0,
+            "enabled": sum(w.enabled for w in watches),
+            "disabled": sum(not w.enabled for w in watches),
+            "web_search": bool(options.get("web_search")),
+            "budget_left": max(0, int(options["watch_daily_budget"]) - self._checks_today()),
+        }
 
     def sync_goal_watch(self, goal_id: str) -> None:
         """Tras cambiar la fecha límite, la vigilancia del objetivo sigue hasta la nueva
@@ -156,7 +204,7 @@ class WatchMixin:
             stored = self.watches.get(w.root)
             if stored is None:
                 return False
-            w.enabled = stored.enabled
+            w.enabled = stored.enabled and w.enabled  # aquí también se puede cerrar
             return self.watches.update(w)
 
     def _still_watching(self, w: watching.Watch) -> bool:
@@ -198,7 +246,7 @@ class WatchMixin:
 
     def watch_run(self, emit: Emit = _noop) -> dict:
         """Una pasada de vigilancia (la lanza el planificador como un trabajo más)."""
-        checked, updated, alerts, errors = 0, [], [], []
+        checked, updated, closed, alerts, errors = 0, [], [], [], []
         for w in self.watch_due():
             checked += 1
             self._count_check()
@@ -212,20 +260,57 @@ class WatchMixin:
                 continue
             if change is None:
                 continue
-            updated.append(change)
+            (closed if change.get("closed") else updated).append(change)
             if change["alert"] is not None:
                 alerts.append(change["alert"])
         return {
             "kind": "watch",
             "checked": checked,
             "updated": updated,
+            "closed": closed,
             "alerts": alerts,
             "errors": errors,
+        }
+
+    def _ended(self, w: watching.Watch) -> str | None:
+        """Por qué el resultado ya puede saberse, con datos y sin preguntar al modelo
+        (None si no consta): la hora del evento y, si no, el estado de su mercado."""
+        if w.kind != "forecast":
+            return None
+        if not w.ignore_event and event_passed(w.question):
+            return "Ya pasó la hora del evento."
+        if w.market and market_settled(w.market["platform"], w.market["id"]):
+            return "El mercado que preguntaba lo mismo ya cerró."
+        return None
+
+    def _close_watch(self, w: watching.Watch, reason: str) -> dict | None:
+        """Deja de vigilar sin volver a predecir y pide al usuario que diga qué pasó."""
+        now = datetime.now(UTC).isoformat()
+        w.last_check = now
+        w.enabled = False
+        w.closed = {"at": now, "reason": reason}
+        if not self._job_save(w):  # la borró mientras tanto
+            return None
+        return {
+            "root": w.root,
+            "question": w.question,
+            "id": w.latest,
+            "closed": True,
+            "why": reason,
+            "alert": {
+                "title": "Confirma qué pasó",
+                "body": f"{w.question[:80]} — {reason} Márcalo en Predicciones; si se aplazó, "
+                "vuelve a vigilarla."[:300],
+                "url": "/predicciones",
+                "tag": f"watch-{w.root}",
+            },
         }
 
     def _check_watch(self, w: watching.Watch, emit: Emit) -> dict | None:
         """Investiga lo nuevo; si importa, re-predice (o hace check-in del objetivo)."""
         emit("log", {"msg": f"Vigilando: {w.question[:80]}"})
+        if (reason := self._ended(w)) is not None:
+            return self._close_watch(w, reason)
         days_left = max(1, int((w.deadline - datetime.now(UTC)).total_seconds() // 86400))
         brief = self.research(watching.focus_question(w), days_left, emit)
         now = datetime.now(UTC).isoformat()
@@ -241,6 +326,16 @@ class WatchMixin:
         provider, r = self._role("investigador")
         current = self._current_text(w)
         verdict = watching.assess_news(provider, r.model, w, fresh, current)
+        if w.kind == "forecast" and verdict.settled:
+            return self._close_watch(w, verdict.summary or "El resultado ya se conoce.")
+        gap = timedelta(hours=float(self.options()["watch_min_gap_hours"]))
+        if (verdict.relevant or verdict.triggered) and w.reforecast_too_soon(
+            datetime.now(UTC), gap
+        ):
+            # Sin apuntar los hechos ni las señales: se vuelven a valorar en la próxima.
+            emit("log", {"msg": "Hay novedades, pero se actualizó hace poco: espero."})
+            self._job_save(w)
+            return None
         w.facts.extend(fresh)
         triggered = []
         for idx in verdict.triggered:

@@ -138,6 +138,15 @@ export default function OptionsCard() {
               onSave={(v) => save.mutate({ watch_daily_budget: v })}
             />
             <NumberField
+              value={o.watch_min_gap_hours ?? 6}
+              label="Entre dos actualizaciones de la misma pregunta, al menos"
+              min={0}
+              max={168}
+              suffix="horas"
+              disabled={!local || save.isPending}
+              onSave={(v) => save.mutate({ watch_min_gap_hours: v })}
+            />
+            <NumberField
               value={o.watch_alert_points}
               label="Avisar si se mueve"
               min={1}
