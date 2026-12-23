@@ -102,6 +102,18 @@ class Scheduler:
         base = self.last_run(name) or self._get_time(self._armed_key(name))
         return base + task.interval() if base else None
 
+    def retry_soon(self, name: str, error: str, now: datetime | None = None) -> None:
+        """Apunta un fallo y adelanta el siguiente intento a RETRY_AFTER (no un día entero
+        si es el backup diario). También lo usan los hilos que una tarea deja trabajando:
+        su fallo llega cuando el tick ya la dio por buena."""
+        now = now or datetime.now(UTC)
+        try:
+            wait = min(RETRY_AFTER, self.tasks[name].interval())
+        except Exception:
+            wait = RETRY_AFTER
+        self.settings.set(self._retry_key(name), (now + wait).isoformat())
+        self.settings.set(self._error_key(name), {"at": now.isoformat(), "error": error[:300]})
+
     def due(self, task: PeriodicTask, now: datetime) -> bool:
         if not task.enabled() or task.name in self._running:
             return False
@@ -131,19 +143,10 @@ class Scheduler:
                     self.settings.set(self._error_key(task.name), None)
             except Exception as e:
                 log.exception("La tarea periódica %s falló", task.name)
-                # Reintento en RETRY_AFTER (no un día entero si es el backup diario)
-                # y el error queda guardado para mostrarlo en Diagnóstico. Si apuntarlo
-                # también falla (BD bloqueada, intervalo roto), se registra y se sigue con
-                # las demás tareas.
+                # El error queda guardado para mostrarlo en Diagnóstico. Si apuntarlo también
+                # falla (BD bloqueada), se registra y se sigue con las demás tareas.
                 try:
-                    try:
-                        wait = min(RETRY_AFTER, task.interval())
-                    except Exception:
-                        wait = RETRY_AFTER
-                    self.settings.set(self._retry_key(task.name), (now + wait).isoformat())
-                    self.settings.set(
-                        self._error_key(task.name), {"at": now.isoformat(), "error": str(e)[:300]}
-                    )
+                    self.retry_soon(task.name, str(e), now)
                 except Exception:
                     log.exception("No se pudo apuntar el fallo de la tarea %s", task.name)
             finally:

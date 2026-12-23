@@ -129,6 +129,8 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
   Solo actúa en instalaciones gestionadas.
 
+  `update.last_result` guarda la fecha (`at`) y lo reescribe cada comprobación, así que un error no sobrevive a la siguiente que sale bien. Si la comprobación falla o la descarga se queda sin red, el planificador reintenta a los 15 minutos en vez de esperar el ciclo de 6 h.
+
 ### CI/CD
 
 - **CI**: en cada PR corren lint, tipos y tests en Ubuntu y Windows (py3.12/3.13), el frontend y el build del wheel con la app dentro.

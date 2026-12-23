@@ -471,7 +471,7 @@ export interface Health {
     mode: string;
     managed?: boolean;
     last_check: string | null;
-    last_result?: { status: string; detail: string } | null;
+    last_result?: { status: string; detail: string; at?: string } | null;
   } | null;
 }
 
@@ -635,6 +635,16 @@ export const pct = (p: number | null | undefined, digits = 0) =>
  */
 export function parseDate(iso: string): Date {
   return new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/.test(iso) ? `${iso.replace(" ", "T")}Z` : iso);
+}
+
+/** «hace 3 horas»: para lo que caduca y no debe parecer el estado actual. */
+export function fmtAgo(iso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  if (min < 1) return "hace un momento";
+  const rtf = new Intl.RelativeTimeFormat("es");
+  if (min < 60) return rtf.format(-min, "minute");
+  if (min < 48 * 60) return rtf.format(-Math.round(min / 60), "hour");
+  return rtf.format(-Math.round(min / 1440), "day");
 }
 
 export const fmtDate = (iso: string | null | undefined) =>
