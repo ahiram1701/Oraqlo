@@ -107,6 +107,35 @@ def test_solo_la_falta_de_red_al_descargar_adelanta_el_reintento(
     assert (wait < timedelta(hours=1)) is pronto
 
 
+def _diagnostico(client, monkeypatch):
+    monkeypatch.setattr(app_module, "run_checks", lambda *a, **k: [])
+    return client.get("/api/doctor").json()["checks"]
+
+
+def test_diagnostico_explica_la_espera_si_falla_la_instalacion(managed, monkeypatch):
+    app, client, settings = managed
+    _check(app, monkeypatch, UpdateResult("available", "Hay 99.0.0.", "99.0.0"))
+
+    def stage(managed=None):
+        raise UpdateError("Falló la instalación de dependencias de 99.0.0: sin red")
+
+    monkeypatch.setattr(app.state.updater, "stage", stage)
+    app.state.scheduler.tick(datetime.now(UTC))
+    last = _wait(settings, "error")
+    (check,) = _diagnostico(client, monkeypatch)
+    assert check["name"] == "Actualizaciones" and not check["ok"]
+    assert "instalación de dependencias" in check["detail"] and check["at"] == last["at"]
+    assert "cada 6 h" in check["fix"]
+
+
+def test_diagnostico_no_repite_el_fallo_que_ya_se_reintenta_pronto(managed, monkeypatch):
+    app, client, _ = managed
+    _check(app, monkeypatch, UpdateNetworkError(SIN_RED))
+    app.state.scheduler.tick(T0)
+    (check,) = _diagnostico(client, monkeypatch)
+    assert check["fix"] == "Se reintenta sola en unos minutos."
+
+
 def test_descargar_distingue_falta_de_red_de_un_error_de_github(tmp_path, monkeypatch):
     def fail(exc):
         def urlopen(*a, **k):

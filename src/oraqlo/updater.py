@@ -370,7 +370,8 @@ def install_version(layout: Layout, version: str, wheel: Path, python: str | Non
         )
     except subprocess.CalledProcessError as e:
         shutil.rmtree(venv, ignore_errors=True)
-        raise UpdateError(f"Fallo instalando {version}: {(e.stderr or '')[-800:]}") from e
+        what = "la instalación de dependencias" if "pip" in e.cmd else "la creación del entorno"
+        raise UpdateError(f"Falló {what} de {version}: {(e.stderr or '')[-800:]}") from e
     except subprocess.TimeoutExpired as e:
         # Conexión lenta: se descarta lo instalado a medias y se reintenta en la
         # próxima comprobación (antes el hilo moría en silencio).

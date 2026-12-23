@@ -129,7 +129,7 @@ SQLite en modo WAL, con migraciones versionadas por `PRAGMA user_version` y back
 
   Solo actúa en instalaciones gestionadas.
 
-  `update.last_result` guarda la fecha (`at`) y lo reescribe cada comprobación, así que un error no sobrevive a la siguiente que sale bien. Si la comprobación falla o la descarga se queda sin red, el planificador reintenta a los 15 minutos en vez de esperar el ciclo de 6 h.
+  `update.last_result` guarda la fecha (`at`) y lo reescribe cada comprobación, así que un error no sobrevive a la siguiente que sale bien. Si la comprobación falla o la descarga se queda sin red, el planificador reintenta a los 15 minutos en vez de esperar el ciclo de 6 h. Un fallo al instalar (por ejemplo, `pip` sin red) sí espera ese ciclo, y Diagnóstico lo explica.
 
 ### CI/CD
 

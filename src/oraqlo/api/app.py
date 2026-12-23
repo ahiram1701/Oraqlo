@@ -882,7 +882,8 @@ def create_app(
             "resolve-check": "Buscar resultados",
             "update-apply": "Instalar actualización",
         }
-        for task, err in scheduler.errors().items():
+        failed = scheduler.errors()
+        for task, err in failed.items():
             checks.append(
                 {
                     "name": names.get(task, task),
@@ -891,6 +892,22 @@ def create_app(
                     # En UTC: la interfaz lo muestra en la hora local del usuario.
                     "at": err["at"],
                     "fix": "Se reintenta sola en unos minutos.",
+                    "optional": False,
+                }
+            )
+        last = settings.get("update.last_result") or {}
+        if last.get("status") == "error" and "updates" not in failed and cfg.updates.mode != "off":
+            # Falló al preparar la versión (p. ej. pip) y no hay reintento rápido: sin
+            # decirlo, esperar horas parece una avería.
+            checks.append(
+                {
+                    "name": names["updates"],
+                    "ok": False,
+                    "detail": last["detail"],
+                    "at": last.get("at"),
+                    "fix": "Se reintenta en la próxima comprobación automática, cada "
+                    f"{cfg.updates.interval_hours:g} h. Para no esperar: Ajustes → Sistema → "
+                    "Buscar actualización.",
                     "optional": False,
                 }
             )

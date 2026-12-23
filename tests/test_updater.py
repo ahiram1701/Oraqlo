@@ -427,6 +427,16 @@ def test_instalacion_que_tarda_demasiado_es_un_error_visible(tmp_path, monkeypat
         up.install_version(layout, "9.9.9", wheel)
     assert not layout.venv("9.9.9").exists()  # nada a medias
 
+    def broken(cmd, **kw):
+        if "pip" in cmd:
+            raise subprocess.CalledProcessError(1, cmd, stderr="getaddrinfo failed")
+        Path(cmd[-1]).mkdir(parents=True)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(up.subprocess, "run", broken)
+    with pytest.raises(UpdateError, match=r"instalación de dependencias de 9\.9\.9: getaddrinfo"):
+        up.install_version(layout, "9.9.9", wheel)
+
 
 def test_attestation_que_no_responde_cuenta_como_no_comprobable(monkeypatch):
     monkeypatch.setattr(up.shutil, "which", lambda name: "gh")
