@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import Any, Literal
@@ -55,7 +55,14 @@ from oraqlo.services.notify import supported as notify_supported
 from oraqlo.services.push import PushService, job_notification, practice_alert
 from oraqlo.services.scheduler import PeriodicTask, Scheduler
 from oraqlo.services.userconfig import ConfigError, apply_changes, set_secret, toml_roles
-from oraqlo.updater import UpdateError, Updater, is_managed, is_newer, refresh_launcher
+from oraqlo.updater import (
+    UpdateError,
+    UpdateNetworkError,
+    Updater,
+    is_managed,
+    is_newer,
+    refresh_launcher,
+)
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -275,6 +282,11 @@ def create_app(
         if server is not None:
             server.should_exit = True
 
+    def note_update(status: str, detail: str) -> None:
+        """Último resultado, con su fecha: sin ella, un error viejo parece el estado actual."""
+        at = datetime.now(UTC).isoformat()
+        settings.set("update.last_result", {"status": status, "detail": detail, "at": at})
+
     def stage_in_background() -> None:
         current = staging["thread"]
         if current is not None and current.is_alive():
@@ -285,29 +297,30 @@ def create_app(
                 result = updater.stage(managed=managed)
                 if result.status == "staged":
                     settings.set("update.staged", result.version)
-                settings.set(
-                    "update.last_result", {"status": result.status, "detail": result.detail}
-                )
+                note_update(result.status, result.detail)
             except UpdateError as e:
                 log.warning("Actualización abortada: %s", e)
-                settings.set("update.last_result", {"status": "error", "detail": str(e)})
+                note_update("error", str(e))
+                if isinstance(e, UpdateNetworkError):
+                    # El tick que la lanzó ya terminó bien: el reintento se pide aquí.
+                    scheduler.retry_soon("updates", str(e))
             except Exception as e:  # cualquier otro fallo debe verse, no matar el hilo en silencio
                 log.exception("Actualización abortada por un error inesperado")
-                settings.set(
-                    "update.last_result",
-                    {"status": "error", "detail": f"Error inesperado: {e}"[:300]},
-                )
+                note_update("error", f"Error inesperado: {e}"[:300])
 
         thread = threading.Thread(target=work, name="oraqlo-update", daemon=True)
         staging["thread"] = thread
         thread.start()
 
     def check_updates() -> dict:
+        """Lanza UpdateError si no pudo comprobar (ya apuntado en `update.last_result`)."""
         try:
             result = updater.check()
         except UpdateError as e:
-            settings.set("update.last_result", {"status": "error", "detail": str(e)})
-            return {"status": "error", "detail": str(e)}
+            note_update("error", str(e))
+            raise
+        # Antes de preparar nada: borra el error anterior, y si preparar falla lo repone.
+        note_update(result.status, result.detail)
         settings.set("update.last_check", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         settings.set("update.available", result.version if result.status == "available" else None)
         if result.status == "available":
@@ -346,8 +359,15 @@ def create_app(
         settings.set("update.pending_notice", version)
         request_restart()
 
+    def update_check_now() -> dict:
+        """Para los botones: el fallo es una respuesta más, no un error HTTP."""
+        try:
+            return check_updates()
+        except UpdateError as e:
+            return {"status": "error", "detail": str(e)}
+
     def periodic_update_check() -> None:
-        check_updates()
+        check_updates()  # si falla, la excepción hace que el planificador reintente pronto
 
     scheduler.add(
         PeriodicTask(
@@ -521,7 +541,7 @@ def create_app(
 
     @app.post("/api/update/check")
     def update_check() -> dict:
-        return check_updates()
+        return update_check_now()
 
     @app.post("/api/update/apply", dependencies=[Depends(require_local)])
     def update_apply() -> dict:
@@ -531,7 +551,7 @@ def create_app(
                 409, "Esta copia no es una instalación gestionada: actualízala con git."
             )
         settings.set("update.approved", True)
-        result = check_updates()
+        result = update_check_now()
         return {
             **result,
             "detail": result["detail"] + " Se activará cuando no haya análisis en curso.",
@@ -862,7 +882,8 @@ def create_app(
             "resolve-check": "Buscar resultados",
             "update-apply": "Instalar actualización",
         }
-        for task, err in scheduler.errors().items():
+        failed = scheduler.errors()
+        for task, err in failed.items():
             checks.append(
                 {
                     "name": names.get(task, task),
@@ -871,6 +892,22 @@ def create_app(
                     # En UTC: la interfaz lo muestra en la hora local del usuario.
                     "at": err["at"],
                     "fix": "Se reintenta sola en unos minutos.",
+                    "optional": False,
+                }
+            )
+        last = settings.get("update.last_result") or {}
+        if last.get("status") == "error" and "updates" not in failed and cfg.updates.mode != "off":
+            # Falló al preparar la versión (p. ej. pip) y no hay reintento rápido: sin
+            # decirlo, esperar horas parece una avería.
+            checks.append(
+                {
+                    "name": names["updates"],
+                    "ok": False,
+                    "detail": last["detail"],
+                    "at": last.get("at"),
+                    "fix": "Se reintenta en la próxima comprobación automática, cada "
+                    f"{cfg.updates.interval_hours:g} h. Para no esperar: Ajustes → Sistema → "
+                    "Buscar actualización.",
                     "optional": False,
                 }
             )

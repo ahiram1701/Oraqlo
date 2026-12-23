@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { api, fmtDate, type Check, type ConfigView, type Health, type UpdateMode } from "../lib/api";
+import { api, fmtAgo, fmtDate, type Check, type ConfigView, type Health, type UpdateMode } from "../lib/api";
 import { LOCAL_ONLY_NOTE, useSetup } from "../lib/setup";
 import { Badge, Button, Card, ErrorNote, SectionTitle, cx, inputClass, useFeedback } from "./ui";
 
@@ -60,6 +60,7 @@ export function UpdatesCard() {
   const managed = update?.managed ?? false;
   const local = setup.data?.local ?? false;
   const current = config.data?.updates_mode ?? (update?.mode as UpdateMode | undefined);
+  const failed = update?.last_result?.status === "error" ? update.last_result : null;
   const pending = update?.available ?? update?.staged;
 
   return (
@@ -136,8 +137,10 @@ export function UpdatesCard() {
       </div>
       {(check.data ?? apply.data) && <p className="mt-2 text-sm text-muted">{(apply.data ?? check.data)?.detail}</p>}
       {/* Lo que hizo la comprobación automática, aunque nadie pulsara el botón. */}
-      {!check.data && !apply.data && health.data?.update?.last_result?.status === "error" && (
-        <p className="mt-2 text-sm text-bad">Falló la última comprobación: {health.data.update.last_result.detail}</p>
+      {!check.data && !apply.data && failed && (
+        <p className="mt-2 text-sm text-bad">
+          Último intento fallido{failed.at && ` ${fmtAgo(failed.at)}`}: {failed.detail}
+        </p>
       )}
       {health.data?.update?.last_check && (
         <p className="mt-2 text-xs text-muted">Última comprobación: {fmtDate(health.data.update.last_check)}</p>

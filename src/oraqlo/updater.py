@@ -55,6 +55,10 @@ class UpdateError(RuntimeError):
     """La actualización no pudo completarse (la versión actual sigue intacta)."""
 
 
+class UpdateNetworkError(UpdateError):
+    """No se pudo llegar a GitHub (DNS, conexión, timeout): merece un reintento pronto."""
+
+
 class NoReleases(UpdateError):
     """El repositorio aún no tiene releases publicadas (404 de /releases/latest)."""
 
@@ -195,7 +199,7 @@ def _get_json(url: str, timeout: float = 15.0) -> object:
             raise NoReleases("El repositorio aún no tiene releases publicadas.") from e
         raise UpdateError(f"GitHub respondió {e.code} al consultar releases.") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise UpdateError(f"Sin conexión con GitHub: {e}") from e
+        raise UpdateNetworkError(f"Sin conexión con GitHub: {e}") from e
     except json.JSONDecodeError as e:
         raise UpdateError(f"Respuesta ilegible de GitHub: {e}") from e
 
@@ -244,8 +248,10 @@ def _download(url: str, dest: Path, timeout: float = 120.0) -> Path:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp, dest.open("wb") as fh:
             shutil.copyfileobj(resp, fh)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except urllib.error.HTTPError as e:  # GitHub sí respondió: no es falta de red
         raise UpdateError(f"No se pudo descargar {url}: {e}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise UpdateNetworkError(f"No se pudo descargar {url}: {e}") from e
     return dest
 
 
@@ -364,7 +370,8 @@ def install_version(layout: Layout, version: str, wheel: Path, python: str | Non
         )
     except subprocess.CalledProcessError as e:
         shutil.rmtree(venv, ignore_errors=True)
-        raise UpdateError(f"Fallo instalando {version}: {(e.stderr or '')[-800:]}") from e
+        what = "la instalación de dependencias" if "pip" in e.cmd else "la creación del entorno"
+        raise UpdateError(f"Falló {what} de {version}: {(e.stderr or '')[-800:]}") from e
     except subprocess.TimeoutExpired as e:
         # Conexión lenta: se descarta lo instalado a medias y se reintenta en la
         # próxima comprobación (antes el hilo moría en silencio).
