@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.3](https://github.com/ahiram1701/Oraqlo/compare/v0.25.2...v0.25.3) (2026-12-23)
+
+
+### Correcciones
+
+* el actualizador reintenta sin red y no deja errores caducados ([#141](https://github.com/ahiram1701/Oraqlo/issues/141)) ([2ee8c09](https://github.com/ahiram1701/Oraqlo/commit/2ee8c091c3fcab6392a4f52de50dee0e11e78bb0))
+
 ## [0.25.2](https://github.com/ahiram1701/Oraqlo/compare/v0.25.1...v0.25.2) (2026-12-22)
 
 
